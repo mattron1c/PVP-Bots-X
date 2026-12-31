@@ -1,0 +1,10 @@
+accessWidener v2 named
+accessible field net/minecraft/network/Connection channel Lio/netty/channel/Channel;
+mutable field net/minecraft/network/Connection channel Lio/netty/channel/Channel;
+accessible field net/minecraft/network/Connection address Ljava/net/SocketAddress;
+mutable field net/minecraft/network/Connection address Ljava/net/SocketAddress;
+accessible field net/minecraft/world/entity/player/Player gameProfile Lcom/mojang/authlib/GameProfile;
+mutable field net/minecraft/world/entity/player/Player gameProfile Lcom/mojang/authlib/GameProfile;
+accessible field net/minecraft/world/entity/LivingEntity jumping Z
+accessible method net/minecraft/server/level/ChunkMap addEntity (Lnet/minecraft/world/entity/Entity;)V
+accessible method net/minecraft/server/level/ChunkMap removeEntity (Lnet/minecraft/world/entity/Entity;)V

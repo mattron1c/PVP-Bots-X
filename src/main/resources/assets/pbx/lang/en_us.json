@@ -1,0 +1,9 @@
+{
+  "item.pbx.commander_baton": "Commander's Baton",
+  "item.pbx.bot_summoner": "Bot Summoner",
+  "itemGroup.pbx.pbx": "PVPBOTSX",
+  "key.category.pbx.main": "PVPBOTSX",
+  "key.pbx.menu": "Open Bot Control Center",
+  "key.pbx.talk": "Talk to Looked-at Bot",
+  "key.pbx.hud": "Toggle Bot HUD Card"
+}

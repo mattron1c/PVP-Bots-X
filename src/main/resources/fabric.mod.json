@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "pbx",
+  "version": "V${version}",
+  "name": "PVPBOTSX",
+  "description": "Real-player PvP bots for Fabric: mace, sword, axe, spear, crystal, anchor, pot, bow, trident and elytra combat AI; random real-player skins; squads, teams, orders and kits; a textured control center and bot dialogue menus.",
+  "authors": ["altarsmp"],
+  "license": "GPL-3.0-only",
+  "icon": "assets/pbx/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["org.altarsmp.pbx.PbxMod"],
+    "client": ["org.altarsmp.pbx.client.PbxClient"]
+  },
+  "mixins": ["pbx.mixins.json"],
+  "accessWidener": "pbx.accesswidener",
+  "depends": {
+    "fabricloader": ">=0.18.0",
+    "fabric-api": "*",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "architectury": ">=19.0.0",
+    "geckolib": ">=5.4.0"
+  },
+  "suggests": {
+    "punchymoves": "*"
+  }
+}
