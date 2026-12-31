@@ -1189,7 +1189,7 @@ public final class Missions {
      */
     public static void say(MinecraftServer server, String team, String group, Bot speaker, String line, long now, boolean once) {
         String mode = PbxMod.config().missionCallouts;
-        if ("off".equalsIgnoreCase(mode) || speaker == null) return;
+        if ("off".equalsIgnoreCase(mode) || !PbxMod.config().chatter || speaker == null) return;
         String key = team + "|" + line;
         Long last = lastCallout.get(key);
         if (last != null && now - last < (once ? 600 : 100)) return;

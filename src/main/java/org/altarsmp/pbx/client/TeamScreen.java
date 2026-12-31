@@ -1,8 +1,6 @@
 package org.altarsmp.pbx.client;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 import org.altarsmp.pbx.client.ClientState.AreaView;
 import org.altarsmp.pbx.client.ClientState.MemberView;
@@ -14,10 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * The team menu (/pbx team): Teams, Missions and Sub-teams, drawn in the same
- * textured style as the Control Center. Every button is a /pbx command.
- */
+/** The team pages (/pbx team): Teams, Missions, Sub-teams and Relations. Every button is a /pbx command. */
 public final class TeamScreen extends PbxScreen {
 
     private enum Tab { TEAMS, MISSIONS, SUB_TEAMS, RELATIONS }
@@ -39,10 +34,8 @@ public final class TeamScreen extends PbxScreen {
     // Missions tab: what the next assign will send.
     private String pickTeam, pickType = "SIEGE", pickTravel = "TACTICAL", pickedFor;
 
-    private int scroll, listScroll;
-    private EditBox areaBox, teamBox;
-    private String confirm = "";
-    private long confirmAt;
+    private int listScroll;
+    private Field areaBox, teamBox;
 
     public TeamScreen() {
         super(Component.literal("PVPBOTSX Teams"));
@@ -60,17 +53,6 @@ public final class TeamScreen extends PbxScreen {
     static TeamScreen at(Page page) {
         tab = Tab.valueOf(page.name());
         return new TeamScreen();
-    }
-
-    @Override
-    protected void go(Page page) {
-        for (Tab t : Tab.values()) {
-            if (!t.name().equals(page.name())) continue;
-            tab = t;
-            scroll = listScroll = 0;
-            return;
-        }
-        super.go(page);
     }
 
     @Override
@@ -95,15 +77,6 @@ public final class TeamScreen extends PbxScreen {
             }
         }
         return super.keyPressed(e);
-    }
-
-    private boolean armed(String key) {
-        return confirm.equals(key) && System.currentTimeMillis() - confirmAt < 3000;
-    }
-
-    private void arm(String key) {
-        confirm = key;
-        confirmAt = System.currentTimeMillis();
     }
 
     @Override
@@ -139,7 +112,7 @@ public final class TeamScreen extends PbxScreen {
     private <T> void list(GuiGraphicsExtractor g, int cx, int cy, int lw, int ch, List<T> items, java.util.function.Function<T, String> title,
                           java.util.function.Function<T, String> sub, java.util.function.Function<T, Integer> dot,
                           java.util.function.Predicate<T> selected, java.util.function.Consumer<T> pick) {
-        int rowH = 22, visible = (ch - (tab == Tab.TEAMS ? 50 : 30)) / rowH;
+        int rowH = 27, visible = (ch - (tab == Tab.TEAMS ? 50 : 30)) / rowH;
         listScroll = Math.max(0, Math.min(listScroll, Math.max(0, items.size() - visible)));
         for (int i = 0; i < visible && i + listScroll < items.size(); i++) {
             T it = items.get(i + listScroll);
@@ -147,9 +120,9 @@ public final class TeamScreen extends PbxScreen {
             boolean sel = selected.test(it);
             if (sel) sprite(g, "row_active", cx + 4, ry, lw - 10, rowH - 2);
             else if (hovered(cx + 4, ry, lw - 10, rowH - 2)) sprite(g, "row_hover", cx + 4, ry, lw - 10, rowH - 2);
-            g.fill(cx + 8, ry + 5, cx + 14, ry + 11, dot.apply(it));
-            g.text(font, fit(title.apply(it), lw - 28), cx + 18, ry + 3, sel ? 0xFFFFFFFF : TEXT, true);
-            g.text(font, fit(sub.apply(it), lw - 28), cx + 18, ry + 11, MUTED, false);
+            Ui.dot(g, cx + 8, ry + 5, 7, dot.apply(it));
+            Ui.text(g, fit(title.apply(it), lw - 28), cx + 18, ry + 4, TEXT);
+            Ui.text(g, fit(sub.apply(it), lw - 28), cx + 18, ry + 14, MUTED);
             region(cx + 4, ry, lw - 10, rowH - 2, () -> pick.accept(it));
         }
         scrollbar(g, cx + lw - 4, cy + 4, visible * rowH - 2, items.size(), visible, listScroll);
@@ -183,7 +156,7 @@ public final class TeamScreen extends PbxScreen {
             return;
         }
         String n = t.name, sel = "team." + n;
-        sprite(g, "nameplate", dx, dy, Math.min(dw, font.width(n) + 14), 13);
+        sprite(g, "nameplate", dx, dy, Math.min(dw, Ui.width(n) + 14), 13);
         label(g, n, dx + 7, dy + 3, colourOf(t.colour));
         label(g, fit(t.alive + "/" + t.members + " alive  •  leader " + (t.leader.isEmpty() ? "-" : t.leader)
                 + (t.live.isEmpty() || t.live.equals("IDLE") ? "" : "  •  now: " + t.live.toLowerCase(Locale.ROOT)), dw - 80), dx + 84, dy + 3, TEXT);
@@ -194,48 +167,56 @@ public final class TeamScreen extends PbxScreen {
         dy += 12;
 
         label(g, "Strategy", dx, dy + 4, GOLD);
-        int sw = (dw - 54 - 5 * 2) / 6;
+        int sw = (dw - side() - 5 * 2) / 6;
         for (int i = 0; i < STRATEGIES.length; i++) {
             String s = STRATEGIES[i];
-            int bx = dx + 54 + i * (sw + 2);
+            int bx = dx + side() + i * (sw + 2);
             button(g, bx, dy, sw, 16, ClientState.pretty(s), t.strategy.equalsIgnoreCase(s), true, () -> cmd("pbx strategy " + n + " " + s));
             tip(bx, dy, sw, 16, STRAT_TIPS[i]);
         }
         dy += 20;
         label(g, "Mode", dx, dy + 4, GOLD);
         List<String> modes = ClientState.modes;
-        int mw = (dw - 54 - Math.max(0, modes.size() - 1) * 2) / Math.max(1, modes.size());
+        int mw = (dw - side() - Math.max(0, modes.size() - 1) * 2) / Math.max(1, modes.size());
         for (int i = 0; i < modes.size(); i++) {
             String m = modes.get(i).toLowerCase(Locale.ROOT);
-            button(g, dx + 54 + i * (mw + 2), dy, mw, 16, ClientState.pretty(m), () -> cmd("pbx mode " + sel + " " + m));
+            button(g, dx + side() + i * (mw + 2), dy, mw, 16, ClientState.pretty(m), () -> cmd("pbx mode " + sel + " " + m));
         }
         dy += 20;
         label(g, "Skill", dx, dy + 4, GOLD);
         List<String> diffs = ClientState.difficulties;
-        int dww = (dw - 54 - Math.max(0, diffs.size() - 1) * 2) / Math.max(1, diffs.size());
+        int dww = (dw - side() - Math.max(0, diffs.size() - 1) * 2) / Math.max(1, diffs.size());
         for (int i = 0; i < diffs.size(); i++) {
             String d = diffs.get(i).toLowerCase(Locale.ROOT);
-            button(g, dx + 54 + i * (dww + 2), dy, dww, 16, ClientState.pretty(d), () -> cmd("pbx difficulty " + sel + " " + d));
+            button(g, dx + side() + i * (dww + 2), dy, dww, 16, ClientState.pretty(d), () -> cmd("pbx difficulty " + sel + " " + d));
         }
         dy += 20;
         label(g, "Kit", dx, dy + 4, GOLD);
         List<String> kits = ClientState.kits;
-        int cols = 6, kw = (dw - 54 - (cols - 1) * 2) / cols;
-        int shownKits = Math.min(kits.size(), ch >= 250 ? 30 : ch >= 205 ? 18 : 12);
+        int cols = Math.max(4, (dw - side()) / 80), kw = (dw - side() - (cols - 1) * 2) / cols;
+        int shownKits = Math.min(kits.size(), cols * Math.max(2, (cy + ch - dy - 86) / 18));
         for (int i = 0; i < shownKits; i++) {
             String k = kits.get(i);
-            button(g, dx + 54 + (i % cols) * (kw + 2), dy + (i / cols) * 18, kw, 16, k, () -> cmd("pbx kit apply " + sel + " " + k));
+            button(g, dx + side() + (i % cols) * (kw + 2), dy + (i / cols) * 18, kw, 16, k, () -> cmd("pbx kit apply " + sel + " " + k));
         }
         dy += ((shownKits + cols - 1) / cols) * 18 + 2;
         label(g, "Orders", dx, dy + 4, GOLD);
         String[][] orders = {{"Follow me", "order " + sel + " follow"}, {"Hold here", "order " + sel + " hold"},
                 {"Stand down", "order " + sel + " none"}, {"Bring", "bring " + sel}, {"Recall", "mission recall " + n}};
-        int ow = (dw - 54 - 4 * 2) / 5;
+        int ow = (dw - side() - 4 * 2) / 5;
         for (int i = 0; i < orders.length; i++) {
             String c = orders[i][1];
-            button(g, dx + 54 + i * (ow + 2), dy, ow, 16, orders[i][0], () -> cmd("pbx " + c));
+            button(g, dx + side() + i * (ow + 2), dy, ow, 16, orders[i][0], () -> cmd("pbx " + c));
         }
-        tip(dx + 54 + 4 * (ow + 2), dy, ow, 16, "Stop every mission this team is on");
+        tip(dx + side() + 4 * (ow + 2), dy, ow, 16, "Stop every mission this team is on");
+        dy += 20;
+        label(g, "Formation", dx, dy + 4, GOLD);
+        var shapes = org.altarsmp.pbx.ai.team.Formations.Shape.values();
+        int fw = (dw - side() - (shapes.length - 1) * 2) / shapes.length;
+        for (int i = 0; i < shapes.length; i++) {
+            String f = shapes[i].id();
+            button(g, dx + side() + i * (fw + 2), dy, fw, 16, ClientState.pretty(f), () -> cmd("pbx formation " + sel + " " + f));
+        }
         dy += 20;
         // The menu doesn't know each bot's switch, so these are plain on/off buttons rather than toggles.
         String[][] sw2 = {{"Roaming", "pbx roam "}, {"Teamwork", "pbx teamwork "}};
@@ -243,15 +224,15 @@ public final class TeamScreen extends PbxScreen {
             int bx = dx + i * (dw / 2);
             String c = sw2[i][1] + sel;
             label(g, sw2[i][0], bx, dy + 3, GOLD);
-            button(g, bx + 54, dy, 30, 14, "On", () -> cmd(c + " true"));
-            button(g, bx + 86, dy, 30, 14, "Off", () -> cmd(c + " false"));
+            button(g, bx + side(), dy, 30, 14, "On", () -> cmd(c + " true"));
+            button(g, bx + side() + 32, dy, 30, 14, "Off", () -> cmd(c + " false"));
         }
         dy += 18;
         label(g, "Add bots", dx, dy + 4, GOLD);
-        button(g, dx + 54, dy, 86, 16, "Looked-at bot", () -> cmd("pbx team join look " + n));
-        button(g, dx + 142, dy, 86, 16, "All within 16", () -> cmd("pbx team join r.16 " + n));
+        button(g, dx + side(), dy, 86, 16, "Looked-at bot", () -> cmd("pbx team join look " + n));
+        button(g, dx + side() + 88, dy, 86, 16, "All within 16", () -> cmd("pbx team join r.16 " + n));
         boolean arm = armed("disband:" + n);
-        danger(g, dx + 230, dy, Math.max(54, dw - 230), 16, arm ? "Sure?" : "Disband", arm, () -> {
+        danger(g, dx + side() + 176, dy, Math.max(54, dw - side() - 176), 16, arm ? "Sure?" : "Disband", arm, () -> {
             if (arm) {
                 cmd("pbx mission recall " + n);
                 cmd("pbx team leave " + sel);
@@ -260,12 +241,17 @@ public final class TeamScreen extends PbxScreen {
         });
     }
 
+    /** Room for the names in front of each row of buttons: small caps are wider. */
+    private static int side() {
+        return Math.max(54, Ui.width("Formation") + 6);
+    }
+
     // ---------------------------------------------------------------- Missions
 
     private void missions(GuiGraphicsExtractor g, int cx, int cy, int cw, int ch) {
         int lw = cw > 440 ? 130 : 114;
         List<AreaView> as = ClientState.areas;
-        list(g, cx, cy, lw, ch, as, a -> a.name, a -> a.hasMission ? a.team + " • " + ClientState.pretty(a.type) + (a.active ? " ▶" : "")
+        list(g, cx, cy, lw, ch, as, a -> a.name, a -> a.hasMission ? a.team + " • " + ClientState.pretty(a.type) + (a.active ? " " : "")
                         : a.size + " • unassigned",
                 a -> a.active ? 0xFF7BD86A : a.hasMission ? GOLD : MUTED,
                 a -> !newArea && a.name.equals(selArea), a -> {
@@ -288,10 +274,10 @@ public final class TeamScreen extends PbxScreen {
             }
         }
         String n = a.name;
-        sprite(g, "nameplate", dx, dy, Math.min(dw, font.width(n) + 14), 13);
-        label(g, n, dx + 7, dy + 3, 0xFFFFFFFF);
-        label(g, fit(a.size + " • " + a.dim + " • " + a.min + " to " + a.max + (a.dist >= 0 ? " • " + a.dist + "m away" : ""), dw - font.width(n) - 20),
-                dx + font.width(n) + 18, dy + 3, MUTED);
+        sprite(g, "nameplate", dx, dy, Math.min(dw, Ui.width(n) + 14), 13);
+        label(g, n, dx + 7, dy + 3, TEXT);
+        label(g, fit(a.size + " • " + a.dim + " • " + a.min + " to " + a.max + (a.dist >= 0 ? " • " + a.dist + "m away" : ""), dw - Ui.width(n) - 20),
+                dx + Ui.width(n) + 18, dy + 3, MUTED);
         dy += 17;
         if (a.hasMission) {
             int col = a.active ? GREEN : MUTED;
@@ -311,10 +297,10 @@ public final class TeamScreen extends PbxScreen {
         List<String> names = new ArrayList<>();
         for (TeamView t : ClientState.teams) names.add(t.name);
         if (names.isEmpty()) {
-            label(g, "Make a team first (Teams tab).", dx + 54, dy + 4, RED);
+            label(g, "Make a team first (Teams tab).", dx + side(), dy + 4, RED);
         } else {
             if (pickTeam == null || !names.contains(pickTeam)) pickTeam = names.get(0);
-            cycler(g, dx + 54, dy, 120, 16, pickTeam, () -> {
+            cycler(g, dx + side(), dy, 120, 16, pickTeam, () -> {
                 pickTeam = names.get(Math.floorMod(names.indexOf(pickTeam) + 1, names.size()));
                 if (a.hasMission) assign(n);
             }, () -> {
@@ -322,16 +308,16 @@ public final class TeamScreen extends PbxScreen {
                 if (a.hasMission) assign(n);
             });
             TeamView tv = team(pickTeam);
-            if (tv != null) label(g, tv.alive + " alive", dx + 180, dy + 4, colourOf(tv.colour));
+            if (tv != null) label(g, tv.alive + " alive", dx + side() + 126, dy + 4, colourOf(tv.colour));
         }
         dy += 20;
         // Type
         label(g, "Mission", dx, dy + 4, GOLD);
         List<StyleInfo> types = ClientState.missionTypes;
-        int tw = (dw - 54 - 3 * 2) / 4;
+        int tw = (dw - side() - 3 * 2) / 4;
         for (int i = 0; i < types.size(); i++) {
             StyleInfo s = types.get(i);
-            int bx = dx + 54 + (i % 4) * (tw + 2), by = dy + (i / 4) * 18;
+            int bx = dx + side() + (i % 4) * (tw + 2), by = dy + (i / 4) * 18;
             button(g, bx, by, tw, 16, s.label(), s.id().equals(pickType), true, () -> {
                 pickType = s.id();
                 if (a.hasMission) assign(n);
@@ -341,10 +327,10 @@ public final class TeamScreen extends PbxScreen {
         dy += ((types.size() + 3) / 4) * 18 + 2;
         label(g, "Travel", dx, dy + 4, GOLD);
         List<StyleInfo> travels = ClientState.travels;
-        int vw = (dw - 54 - Math.max(0, travels.size() - 1) * 2) / Math.max(1, travels.size());
+        int vw = (dw - side() - Math.max(0, travels.size() - 1) * 2) / Math.max(1, travels.size());
         for (int i = 0; i < travels.size(); i++) {
             StyleInfo s = travels.get(i);
-            int bx = dx + 54 + i * (vw + 2);
+            int bx = dx + side() + i * (vw + 2);
             button(g, bx, dy, vw, 16, s.label(), s.id().equals(pickTravel), true, () -> {
                 pickTravel = s.id();
                 if (a.hasMission) cmd("pbx mission travel " + n + " " + s.id().toLowerCase(Locale.ROOT));
@@ -359,9 +345,9 @@ public final class TeamScreen extends PbxScreen {
         int bw = (dw - 8) / 5;
         boolean canGo = pickTeam != null;
         if (a.active) {
-            danger(g, dx, dy, bw * 2 + 2, 18, "■ Stop mission", false, () -> cmd("pbx mission stop " + n));
+            danger(g, dx, dy, bw * 2 + 2, 18, "Stop mission", false, () -> cmd("pbx mission stop " + n));
         } else {
-            button(g, dx, dy, bw * 2 + 2, 18, a.hasMission ? "▶ Start mission" : "▶ Assign & start", true, canGo, () -> {
+            button(g, dx, dy, bw * 2 + 2, 18, a.hasMission ? " Start mission" : " Assign & start", true, canGo, () -> {
                 assign(n);
                 cmd("pbx mission start " + n);
             });
@@ -452,28 +438,28 @@ public final class TeamScreen extends PbxScreen {
         }
         int colW = (cw - 20) / 2, top = y, bottom = cy + ch - 4;
         // Lay cards out in two columns, scrolled.
-        int[] colY = {top - scroll, top - scroll};
-        g.enableScissor(cx + 2, top, cx + cw - 2, bottom);
+        int off = scrollStart(g, "subteams", cx + 2, top, cw - 2, bottom - top);
+        int[] colY = {top + off, top + off};
         for (SubView s : subs) {
             int col = colY[0] <= colY[1] ? 0 : 1;
             int bx = x + col * (colW + 4), by = colY[col];
             int cardH = 26 + s.members.size() * 11;
             sprite(g, "card", bx, by, colW, cardH);
             label(g, s.name, bx + 5, by + 4, GOLD);
-            label(g, fit(s.role + (s.mission.isEmpty() ? "" : " @ " + s.mission) + (s.ready ? " ✔" : ""), colW - font.width(s.name) - 14),
-                    bx + 10 + font.width(s.name), by + 4, TEXT);
+            label(g, fit(s.role + (s.mission.isEmpty() ? "" : " @ " + s.mission) + (s.ready ? "" : ""), colW - Ui.width(s.name) - 14),
+                    bx + 10 + Ui.width(s.name), by + 4, TEXT);
             label(g, fit("Leader " + s.leader + " (gear " + s.score + ")", colW - 10), bx + 5, by + 14, BLUE);
             int my = by + 25;
             for (MemberView m : s.members) {
-                boolean hov = hovered(bx + 3, my - 1, colW - 6, 11) && my >= top && my < bottom;
-                if (hov) g.fill(bx + 3, my - 1, bx + colW - 3, my + 10, 0x24FFFFFF);
+                boolean hov = hovered(bx + 3, my - 1, colW - 6, 11);
+                if (hov) Ui.round(g, bx + 3, my - 1, colW - 6, 11, 2, Ui.HOVER);
                 int hpW = 30;
-                g.fill(bx + 6, my + 3, bx + 6 + hpW, my + 6, 0x60000000);
-                if (m.alive) g.fill(bx + 6, my + 3, bx + 6 + (int) (hpW * Math.min(1, m.hp / 20)), my + 6, 0xFFFF5A66);
-                int nameCol = !m.alive ? MUTED : m.name.equals(s.leader) ? 0xFFFFFFFF : TEXT;
-                g.text(font, fit(m.name, 70), bx + 40, my, nameCol, false);
-                g.text(font, fit(m.busy.isEmpty() ? String.valueOf(m.score) : m.busy, colW - 120), bx + 114, my, MUTED, false);
-                if (my >= top && my + 10 < bottom) {
+                Ui.fill(g, bx + 6, my + 3, hpW, 3, Ui.OFF);
+                if (m.alive) Ui.fill(g, bx + 6, my + 3, (int) (hpW * Math.min(1, m.hp / 20)), 3, GREEN);
+                int nameCol = !m.alive ? MUTED : m.name.equals(s.leader) ? GOLD : TEXT;
+                Ui.text(g, fit(m.name, 70), bx + 40, my, nameCol);
+                Ui.text(g, fit(m.busy.isEmpty() ? String.valueOf(m.score) : m.busy, colW - 120), bx + 114, my, MUTED);
+                {
                     String name = m.name;
                     region(bx + 3, my - 1, colW - 6, 11, () -> cmd("pbx subteam leader " + name));
                     tip(bx + 3, my - 1, colW - 6, 11, "Make " + name + " lead " + s.name + " (gear score " + m.score + ")");
@@ -482,9 +468,7 @@ public final class TeamScreen extends PbxScreen {
             }
             colY[col] += cardH + 4;
         }
-        g.disableScissor();
-        int content = Math.max(colY[0], colY[1]) + scroll - top;
-        scroll = Math.max(0, Math.min(scroll, Math.max(0, content - (bottom - top))));
+        scrollEnd(g, Math.max(colY[0], colY[1]) - off - top);
     }
 
     // ---------------------------------------------------------------- Relations
@@ -520,7 +504,7 @@ public final class TeamScreen extends PbxScreen {
             TeamView ov = team(o);
             int ry = y + i * rowH;
             String cur = me.stance(o);
-            g.fill(x + 2, ry + 5, x + 8, ry + 11, ov == null ? TEXT : colourOf(ov.colour));
+            Ui.dot(g, x + 1, ry + 5, 7, ov == null ? TEXT : colourOf(ov.colour));
             label(g, fit(o, 110), x + 12, ry + 4, TEXT);
             if (ov != null) label(g, ov.alive + "/" + ov.members, x + 126, ry + 4, MUTED);
             for (int k = 0; k < 3; k++) {
@@ -529,15 +513,15 @@ public final class TeamScreen extends PbxScreen {
                 boolean on = cur.equals(s);
                 int col = k == 0 ? GREEN : k == 2 ? RED : TEXT;
                 button(g, bx, ry, bw, 16, lbl[k], on, true, () -> cmd("pbx team " + s + " " + subTeam + " " + o));
-                if (on) g.fill(bx + 3, ry + 13, bx + bw - 3, ry + 14, col);
+                if (on) Ui.fill(g, bx + 4, ry + 13, bw - 8, 1, col);
             }
         }
     }
 
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
-        if (tab == Tab.SUB_TEAMS) scroll -= (int) Math.signum(sy) * 14;
-        else listScroll -= (int) Math.signum(sy);
+        if (super.mouseScrolled(mx, my, sx, sy)) return true;
+        listScroll -= (int) Math.signum(sy);
         return true;
     }
 }

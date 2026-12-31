@@ -2,10 +2,10 @@ package org.altarsmp.pbx.client;
 
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
+import org.altarsmp.pbx.bot.ClientBrand;
 
 /** Small info card for the bot under your crosshair (up to 32 blocks away). */
 public final class BotHud {
@@ -38,6 +38,8 @@ public final class BotHud {
     private static Player looking;
     private static long lookedAt = -1;
 
+    static final int W = 158, H = 60;
+
     public static void render(GuiGraphicsExtractor g, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
         if (!PbxClient.hudEnabled || mc.gui.hud.isHidden() || mc.gui.screen() != null || mc.player == null) return;
@@ -51,31 +53,52 @@ public final class BotHud {
         if (p == null || p.isRemoved() || p.level() != mc.level) return;
         ClientState.BotView b = ClientState.byUuid(p.getUUID());
         if (b == null) return;
-        Font font = mc.font;
-        int w = 156, h = 58;
-        int x = g.guiWidth() - w - 6, y = 6;
-        PbxScreen.sprite(g, "hud_card", x, y, w, h);
-        PbxScreen.sprite(g, p.isAlive() ? (b.target.isEmpty() ? "pip_alive" : "pip_busy") : "pip_dead", x + 8, y + 6, 7, 7);
-        g.text(font, b.name, x + 19, y + 5, PbxScreen.GOLD, true);
-        String sub = b.kit + " • " + ClientState.pretty(b.difficulty) + " • " + ClientState.pretty(b.mode);
-        g.text(font, sub, x + 8, y + 16, PbxScreen.MUTED, true);
-        String doing = !b.target.isEmpty() ? "⚔ " + b.target : ClientState.pretty(b.state);
-        if (!b.note.isEmpty()) doing += " • " + b.note;
-        if (font.width(doing) > w - 15) {
-            while (font.width(doing + "..") > w - 15 && !doing.isEmpty()) doing = doing.substring(0, doing.length() - 1);
-            doing += "..";
+        if (b != shown) {
+            // Text is put together once per snapshot, not once per frame.
+            shown = b;
+            kit = b.kit + " • " + ClientState.pretty(b.difficulty) + " • " + ClientState.pretty(b.mode);
+            doing = !b.target.isEmpty() ? "Fighting " + b.target : ClientState.pretty(b.state);
+            String extra = !b.move.isEmpty() ? ClientState.pretty(b.move) : b.note;
+            if (!extra.isEmpty()) doing += " • " + extra;
+            stats = "K " + b.kills + "  D " + b.deaths + "  Streak " + b.streak;
         }
-        g.text(font, doing, x + 8, y + 27, PbxScreen.TEXT, true);
-        float hp = p.getHealth(), max = p.getMaxHealth(), abs = p.getAbsorptionAmount();
-        int bw = w - 15;
-        PbxScreen.sprite(g, "bar_bg", x + 8, y + 39, bw, 6);
-        int fw = (int) ((bw - 2) * Math.min(1, hp / Math.max(1, max)));
-        if (fw > 0) PbxScreen.sprite(g, "bar_hp", x + 9, y + 40, fw, 4);
-        if (abs > 0) {
-            int aw = (int) ((bw - 2) * Math.min(1, abs / Math.max(1, max)));
-            PbxScreen.sprite(g, "bar_absorb", x + 9, y + 40, Math.max(1, aw), 2);
+        Prefs pr = Prefs.get();
+        int x = 6 + (int) Math.round((g.guiWidth() - W - 12) * pr.hudX), y = 6 + (int) Math.round((g.guiHeight() - H - 12) * pr.hudY);
+        card(g, x, y, b.name, ClientBrand.parse(b.client), !p.isAlive() ? Ui.MUTED : b.target.isEmpty() ? Ui.GOOD : Ui.BAD, p.getHealth(), p.getMaxHealth(), p.getAbsorptionAmount());
+    }
+
+    private static ClientState.BotView shown;
+    private static String kit = "", doing = "", stats = "";
+
+    static void sample(GuiGraphicsExtractor g, int x, int y) {
+        shown = null;
+        kit = "diamond-smp • Hard • Hostile";
+        doing = "Fighting you • Flank";
+        stats = "K 12  D 3  Streak 4";
+        card(g, x, y, "Ace", ClientBrand.NONE, Ui.BAD, 15, 20, 4);
+    }
+
+    private static void card(GuiGraphicsExtractor g, int x, int y, String name, ClientBrand brand, int dot, float hp, float max, float abs) {
+        Ui.alpha = 1;
+        Ui.shadow(g, x, y, W, H, 0.35f);
+        Ui.pane(g, x, y, W, H, Ui.R, Ui.WIN, Ui.LINE);
+        int tx = x + 8;
+        if (brand != null && brand != ClientBrand.NONE) {
+            ControlCenterScreen.logo(g, brand, tx, y + 5, 10);
+            tx += 13;
         }
-        String stats = String.format("%.1f❤  K %d  D %d  ⚡%d", hp + abs, b.kills, b.deaths, b.streak);
-        g.text(font, stats, x + 8, y + 47, PbxScreen.TEXT, true);
+        Ui.text(g, Ui.fitted(Ui.raw(name), 90), tx, y + 7, Ui.ACCENT);
+        Ui.dot(g, x + W - 13, y + 7, 6, dot);
+        Ui.text(g, Ui.fitted(kit, W - 16), x + 8, y + 18, Ui.MUTED);
+        Ui.text(g, Ui.fitted(doing, W - 16), x + 8, y + 28, Ui.TEXT);
+        int bw = W - 16;
+        Ui.round(g, x + 8, y + 40, bw, 4, 2, Ui.OFF);
+        float share = Math.min(1, hp / Math.max(1, max));
+        int fw = Math.round(bw * share);
+        if (fw > 0) Ui.round(g, x + 8, y + 40, Math.max(4, fw), 4, 2, share > 0.6f ? Ui.GOOD : share > 0.3f ? 0xFFF2C45A : Ui.BAD);
+        if (abs > 0) Ui.round(g, x + 8, y + 40, Math.max(2, Math.round(bw * Math.min(1, abs / Math.max(1, max)))), 2, 0, 0xFFFFD35A);
+        Ui.text(g, stats, x + 8, y + 49, Ui.MUTED);
+        String h = Math.round(hp + abs) + " hp";
+        Ui.text(g, h, x + W - 8 - Ui.width(h), y + 49, Ui.TEXT);
     }
 }

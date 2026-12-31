@@ -58,6 +58,11 @@ public final class Gear {
             && (bi.getBlock() instanceof net.minecraft.world.level.block.BasePressurePlateBlock
             || bi.getBlock() instanceof net.minecraft.world.level.block.ButtonBlock);
 
+    /** Blast Protection cuts the launch of our own wind charges by 15% a level: with much of it, going up is a waste. */
+    public static boolean launchesWell(LivingEntity e) {
+        return e.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.EXPLOSION_KNOCKBACK_RESISTANCE) < 0.4;
+    }
+
     /** Attack damage a player gets from holding this item (base 1 + the item's modifiers). */
     public static double attackDamage(ItemStack s) {
         return s.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, net.minecraft.world.item.component.ItemAttributeModifiers.EMPTY)

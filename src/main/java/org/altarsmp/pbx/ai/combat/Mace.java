@@ -57,7 +57,7 @@ public final class Mace {
         if (!c.body.has(Gear.PEARL) || !c.body.has(Gear.WIND_CHARGE)) return false;
         var cd = self.getCooldowns();
         if (cd.isOnCooldown(new ItemStack(Items.ENDER_PEARL)) || cd.isOnCooldown(new ItemStack(Items.WIND_CHARGE))) return false;
-        if (!openAbove(c, 17)) return false;
+        if (!openAbove(c, 17) || !Gear.launchesWell(self)) return false;
         // Out of wind-slam range it's the only way up; in range, mix the two like a player would.
         return c.flat > 3.2 || c.chance(0.04f + c.d.combo * 0.05f);
     }
@@ -171,7 +171,7 @@ public final class Mace {
                 if (!c.has(Style.WIND_SLAM)) return false;
                 boolean ready = cooldown == 0 && self.onGround() && c.flat <= 3.2 && c.dy > -2 && c.dy < 3
                         && c.body.has(Gear.WIND_CHARGE) && !self.getCooldowns().isOnCooldown(new ItemStack(Items.WIND_CHARGE))
-                        && openAbove(c, 6);
+                        && openAbove(c, 6) && Gear.launchesWell(self);
                 if (!ready || !c.body.equip(Gear.WIND_CHARGE)) return false;
                 c.body.jump();
                 launchY = self.getY();

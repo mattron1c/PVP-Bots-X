@@ -196,7 +196,7 @@ public final class Melee {
             return false;
         }
 
-        boolean wantCrit = !lowHit && !knock && c.has(Style.CRITS) && whiffs < 2 && c.chance(Mth.clamp(c.d.combo * (1f + 0.3f * c.brain.aggression()), 0f, 1f))
+        boolean wantCrit = !lowHit && !knock && c.has(Style.CRITS) && whiffs < 2 && c.chance(Mth.clamp(c.d.combo * (1f + 0.3f * c.brain.aggression()) * critMood(c, held), 0f, 1f))
                 && !c.self().isInWater() && !c.self().onClimbable() && c.self().getDeltaMovement().y > -1.0;
         if (wantCrit || pendingCrit) {
             if (c.self().onGround() && !pendingCrit) {
@@ -235,8 +235,28 @@ public final class Melee {
         return true;
     }
 
+    /**
+     * When to crit and when to stay on the ground. The first exchange and a fight we are losing want
+     * sprint hits: they push the other one off us. Mid-combo a jump would let them out, unless the
+     * crit finishes them.
+     */
+    private static float critMood(Ctx c, ItemStack held) {
+        if (!c.has(Style.DUEL_SENSE) || c.d.combo < 0.8f) return 1f;
+        float hp = c.target.getHealth() + c.target.getAbsorptionAmount();
+        if (hp < Gear.attackDamage(held) * 1.2) return 1.3f;
+        return switch (c.brain.duel().phase()) {
+            case OPENING -> 0.35f;
+            case PRESSURED -> 0.4f;
+            case COMBO -> 0.7f;
+            case PUNISH -> 1.3f;
+            default -> 1f;
+        };
+    }
+
     private void afterHit(Ctx c) {
         c.bot.stats.hits++;
+        c.brain.duel().landed(c.tick);
+        c.bot.stats.bestCombo = Math.max(c.bot.stats.bestCombo, c.brain.duel().chain());
         pendingCrit = false;
         whiffs = 0;
         standUp = 6;
@@ -551,6 +571,13 @@ public final class Melee {
 
     private Predicate<ItemStack> desiredWeapon(Ctx c, Mace mace) {
         if (axeWindow > 0 && c.body.has(Gear.AXE)) return Gear.AXE;
+        // Someone who lives behind their shield: walk in with the axe already out.
+        if (c.has(Style.DUEL_SENSE) && c.brain.duel().habits().shields > 0.6f && hasShield(c.target) && !shieldDisabled(c.target)
+                && axeCooldown == 0 && c.has(Style.AXE_SHIELD_BREAK) && c.body.has(Gear.AXE) && c.dist < 5) {
+            axeWindow = 20;
+            axeCooldown = AXE_RETRIGGER;
+            return Gear.AXE;
+        }
         if (c.target.isBlocking() && axeCooldown == 0 && c.has(Style.AXE_SHIELD_BREAK) && c.body.has(Gear.AXE)) {
             axeWindow = AXE_WINDOW;
             axeCooldown = AXE_RETRIGGER;
@@ -595,7 +622,17 @@ public final class Melee {
                 && pl.getAttackStrengthScale(0f) > 0.85f);
         boolean threatened = c.dist <= 4.2 && !c.target.isBlocking() && enemySwinging;
         // One decision per threat - a dice roll every tick ends up always raising it.
-        if (threatened && !wasThreatened) shieldRoll = c.chance(c.d.shieldSkill * (1f - 0.35f * c.brain.aggression()));
+        // Someone who always swings the moment they can gets blocked more; losing a combo, more still.
+        if (threatened && !wasThreatened) {
+            float mood = 1f - 0.35f * c.brain.aggression();
+            if (c.has(Style.DUEL_SENSE)) {
+                var duel = c.brain.duel();
+                if (duel.phase() == Duel.Phase.PRESSURED) mood += 0.35f;
+                if (duel.phase() == Duel.Phase.COMBO || duel.phase() == Duel.Phase.PUNISH) mood -= 0.6f;
+                mood += (duel.habits().swingsEarly - 0.3f) * 0.6f;
+            }
+            shieldRoll = c.chance(c.d.shieldSkill * mood);
+        }
         wasThreatened = threatened;
         if (!shieldUp && threatened && shieldRoll && shieldCooldown == 0 && c.body.charge() < 0.7f) {
             c.body.use(InteractionHand.OFF_HAND);

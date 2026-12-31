@@ -88,6 +88,7 @@ public final class PbxMod implements ModInitializer {
             org.altarsmp.pbx.bot.Relations.load(FabricLoader.getInstance().getConfigDir().resolve("pbx"));
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            org.altarsmp.pbx.practice.Practice.stopAll();
             BOTS.save();
             org.altarsmp.pbx.ai.mission.Missions.save();
             org.altarsmp.pbx.ai.mission.Missions.clear();
@@ -98,12 +99,23 @@ public final class PbxMod implements ModInitializer {
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             BOTS.tick();
+            org.altarsmp.pbx.practice.Practice.tick(server);
+            PbxNet.tick(server);
             org.altarsmp.pbx.menu.KitMenu.flush();
         });
         ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, player, type) ->
                 !org.altarsmp.pbx.menu.KitMenu.onChat(player, message.signedContent()));
 
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> org.altarsmp.pbx.practice.Practice.allowDeath(entity, source));
+        ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) ->
+                org.altarsmp.pbx.practice.Practice.afterDamage(entity, source, taken, blocked));
+        net.fabricmc.fabric.api.event.player.AttackEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
+            if (player instanceof ServerPlayer sp && org.altarsmp.pbx.practice.Practice.any()) org.altarsmp.pbx.practice.Practice.onAttack(sp, entity);
+            return InteractionResult.PASS;
+        });
+        ServerPlayerEvents.LEAVE.register(org.altarsmp.pbx.practice.Practice::leave);
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            if (!org.altarsmp.pbx.practice.Practice.allowDamage(entity, source)) return false;
             // Allied teams have no friendly fire between them, like one vanilla team (sweeps, arrows, explosions).
             if (org.altarsmp.pbx.bot.Relations.any() && entity instanceof net.minecraft.world.entity.player.Player victim
                     && source.getEntity() instanceof net.minecraft.world.entity.player.Player hitter && hitter != victim) {
@@ -114,10 +126,15 @@ public final class PbxMod implements ModInitializer {
             return true;
         });
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            for (Bot b : BOTS.all()) if (b.alive()) b.brain().onDeathOf(entity);
             Bot killer = BotManager.of(source.getEntity());
             if (killer != null && !(entity instanceof BotPlayer)) BOTS.onKill(killer, entity);
         });
-        ServerPlayerEvents.JOIN.register(player -> skins.harvest(player));
+        ServerPlayerEvents.JOIN.register(player -> {
+            skins.harvest(player);
+            org.altarsmp.pbx.practice.Practice.join(player);
+            PbxNet.badgesChanged();
+        });
 
         // Right-click a bot with an empty hand to talk to it.
         UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {

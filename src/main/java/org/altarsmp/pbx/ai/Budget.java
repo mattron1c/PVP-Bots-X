@@ -51,10 +51,41 @@ public final class Budget {
         return load;
     }
 
+    private static int strain, calm;
+    private static long strainAt = -100;
+    private static final double[] EASE = {1, 0.75, 0.5, 0.35, 0.25};
+
+    /**
+     * Automatic performance: 0 = everything as set, up to 4 = bots nobody is looking at do as little as they can.
+     * Goes up a step each second above 42 ms a tick, comes down again after five calm seconds.
+     */
+    public static int strain() {
+        var s = PbxMod.bots().server();
+        if (s == null || !PbxMod.config().autoPerformance) return strain = 0;
+        long now = s.getTickCount();
+        if (now - strainAt >= 20 || now < strainAt) {
+            strainAt = now;
+            float ms = s.getCurrentSmoothedTickTime();
+            if (ms > 42) {
+                strain = Math.min(EASE.length - 1, strain + 1);
+                calm = 0;
+            } else if (ms < 33 && strain > 0 && ++calm >= 5) {
+                strain--;
+                calm = 0;
+            }
+        }
+        return strain;
+    }
+
+    /** A distance or allowance from the settings, cut down while the server struggles. */
+    public static double eased(double v) {
+        return v * EASE[strain()];
+    }
+
     /** May this bot run a path search this tick? */
     public static boolean search() {
         roll();
-        if (searches >= Math.max(1, PbxMod.config().pathSearchesPerTick)) return false;
+        if (searches >= Math.max(1, (int) eased(PbxMod.config().pathSearchesPerTick))) return false;
         searches++;
         return true;
     }

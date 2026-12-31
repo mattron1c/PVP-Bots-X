@@ -40,6 +40,7 @@ loom {
 tasks.named('jar') {
     exclude 'org/altarsmp/pbx/dev/**'
     from('LICENSE')
+    from('licenses') { into 'META-INF/licenses' }
 }
 
 // gradlew runClient -Psmoke : scripted in-game check, results in run/smoke.txt and run/screenshots

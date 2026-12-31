@@ -34,7 +34,11 @@ public final class Bot {
     public boolean respawn = true;
     public boolean persistent = false;
     public boolean regearOnRespawn = true;
-    public boolean chatter = false;
+    public boolean chatter = true;
+    /** The client logo shown beside the name (looks only). */
+    public ClientBrand client = ClientBrand.NONE;
+    /** Shape kept while following someone. */
+    public org.altarsmp.pbx.ai.team.Formations.Shape formation = org.altarsmp.pbx.ai.team.Formations.Shape.LOOSE;
     public UUID owner;
     public UUID duelOpponent;
 
@@ -51,8 +55,16 @@ public final class Bot {
     private final Brain brain;
     public long respawnAt = -1;
     public int spawnedTick;
+    /** Last automatic kit refill (config: autoRestock). */
+    public long restockedAt = 1;
     /** Came from /pbx mass (selector "mass"). */
     public boolean massSpawned;
+    /** The player this bot practises with (null = an ordinary bot). */
+    public UUID practice;
+    /** Practice dummy: does this one thing instead of fighting. */
+    public org.altarsmp.pbx.practice.Drill.Role drill;
+    /** The ping other players see in the tab list. */
+    public int ping = 12 + java.util.concurrent.ThreadLocalRandom.current().nextInt(70);
     /** Operator freeze: the brain does nothing, the body stands still. */
     public boolean frozen;
     /** Server tick to despawn at (mass lifetime), or -1. */

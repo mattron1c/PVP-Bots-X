@@ -5,5 +5,6 @@
   "key.category.pbx.main": "PVPBOTSX",
   "key.pbx.menu": "Open Bot Control Center",
   "key.pbx.talk": "Talk to Looked-at Bot",
-  "key.pbx.hud": "Toggle Bot HUD Card"
+  "key.pbx.hud": "Toggle Bot HUD Card",
+  "key.pbx.practice": "Practice Menu / Stop Drill"
 }

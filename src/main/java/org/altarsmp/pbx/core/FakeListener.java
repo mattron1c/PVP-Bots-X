@@ -21,6 +21,12 @@ public final class FakeListener extends ServerGamePacketListenerImpl {
     }
 
     @Override protected void keepConnectionAlive() { }
+
+    /** A believable ping in the tab list instead of the 0 ms no real player has. */
+    @Override
+    public int latency() {
+        return player instanceof BotPlayer b && b.bot() != null && org.altarsmp.pbx.PbxMod.config().fakePing ? b.bot().ping : 0;
+    }
     @Override public void send(Packet<?> packet) { }
 
     @Override

@@ -1,9 +1,6 @@
 package org.altarsmp.pbx.client;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
 import org.altarsmp.pbx.client.ClientState.BotView;
@@ -40,7 +37,7 @@ public final class BotDialogueScreen extends PbxScreen {
     private Page page = Page.MAIN;
     private String speech = "";
     private long speechStart;
-    private EditBox skinBox;
+    private Field skinBox;
     private final int personality;
 
     public BotDialogueScreen(String botId) {
@@ -81,6 +78,7 @@ public final class BotDialogueScreen extends PbxScreen {
 
     @Override
     protected void init() {
+        layout();
         skinBox = box(skinBox, 40, "player name or UUID");
         PbxClient.request();
     }
@@ -160,57 +158,57 @@ public final class BotDialogueScreen extends PbxScreen {
     protected void draw(GuiGraphicsExtractor g, int mx, int my, float pt) {
         BotView b = bot();
         // Long lists (kits) get a third column, and the box grows to fit its rows.
-        int count = b == null ? 0 : options(b).size(), cols = count > 12 ? 3 : 2;
-        int rows = (count + cols - 1) / cols;
-        int bw = Math.min(440, width - 16), bh = Math.max(104, 52 + rows * 11 + (page == Page.SKIN ? 20 : 0));
-        int bx = (width - bw) / 2, by = height - bh - 8;
+        List<Option> opts = b == null ? List.of() : options(b);
+        int cols = opts.size() > 12 ? 3 : 2, rows = (opts.size() + cols - 1) / cols, rowH = opts.size() > 27 ? 12 : 15;
+        int bw = Math.min(500, vw - 16), bh = Math.max(104, 50 + rows * rowH + (page == Page.SKIN ? 20 : 0));
+        int bx = (vw - bw) / 2, by = vh - bh - 10;
+        Ui.shadow(g, bx, by, bw, bh, 0.5f);
+        Ui.pane(g, bx, by, bw, bh, Ui.R + 2, Ui.WIN, Ui.LINE);
         if (b == null) {
-            sprite(g, "dialogue", bx, by, bw, bh);
-            centered(g, "That bot is gone.", width / 2, by + 20, MUTED);
-            button(g, width / 2 - 40, by + 50, 80, 18, "Close", this::onClose);
+            centered(g, "That bot is gone.", vw / 2, by + 20, MUTED);
+            button(g, vw / 2 - 40, by + 50, 80, 18, "Close", this::onClose);
             return;
         }
         // Portrait standing on top of the box.
-        int pw = 90, ph = 130;
-        int px = bx + 12, py = by - ph + 16;
+        int pw = 96, ph = 140, px = bx + 12, py = by - ph + 22;
         Player e = minecraft.level == null || b.uuid == null ? null : minecraft.level.getPlayerByUUID(b.uuid);
-        sprite(g, "portrait", px, py, pw, ph);
-        if (e != null) {
-            InventoryScreen.extractEntityInInventoryFollowsMouse(g, px + 4, py + 4, px + pw - 4, py + ph - 4, 62, 0.0625f, mx, my, e);
-        } else {
-            centered(g, "?", px + pw / 2, py + ph / 2, MUTED);
-        }
+        Ui.round(g, px, py, pw, ph, Ui.R, Ui.glass ? 0xD0141A26 : Ui.solid(Ui.CARD));
+        Ui.glow(g, px + pw / 2, py + ph / 2, 120, Ui.alpha(Ui.ACCENT, 0.2f));
+        Ui.ring(g, px, py, pw, ph, Ui.R, Ui.LINE);
+        if (e != null) model(g, px + 4, py + 4, px + pw - 4, py + ph - 4, 62, e);
+        else centered(g, "far away", px + pw / 2, py + ph / 2, MUTED);
 
-        sprite(g, "dialogue", bx, by, bw, bh);
-        int nx = px + pw + 6;
-        sprite(g, "nameplate", nx, by - 9, font.width(b.name) + 16, 14);
-        label(g, b.name, nx + 8, by - 6, 0xFFFFFFFF);
+        int textX = px + pw + 12, textW = bx + bw - textX - 12;
+        var brand = org.altarsmp.pbx.bot.ClientBrand.parse(b.client);
+        int nx = textX;
+        if (brand != null && brand != org.altarsmp.pbx.bot.ClientBrand.NONE) {
+            ControlCenterScreen.logo(g, brand, nx, by + 8, 12);
+            nx += 16;
+        }
+        Ui.big(g, Ui.raw(b.name), nx, by + 8, TEXT);
+        nx += Ui.bigWidth(Ui.raw(b.name)) + 10;
+        if (b.alive && b.max > 0) bar(g, nx, by + 12, 60, 4, b.hp / b.max, "bar_hp");
         String tag = ClientState.pretty(b.mode) + " • " + ClientState.pretty(b.difficulty) + " • " + b.kit;
-        label(g, fit(tag, bx + bw - nx - 106), nx + 98, by + 7, GOLD);
-        if (b.alive && b.max > 0) bar(g, nx, by + 8, 90, 6, b.hp / b.max, "bar_hp");
+        label(g, fit(tag, bx + bw - nx - 78), nx + 68, by + 10, MUTED);
 
         // Typewriter speech.
         int chars = (int) Math.min(speech.length(), (System.currentTimeMillis() - speechStart) / 18);
-        int textX = px + pw + 8, textW = bx + bw - textX - 10;
-        int ty = wrapped(g, "“" + speech.substring(0, chars) + (chars < speech.length() ? "_" : "”"), textX, by + 20, textW, TEXT);
+        int ty = wrapped(g, speech.substring(0, chars) + (chars < speech.length() ? "_" : ""), textX, by + 26, textW, TEXT);
 
-        // Options in columns.
-        List<Option> opts = options(b);
-        boolean showBox = page == Page.SKIN;
-        int oy = Math.max(ty + 4, by + 40);
-        if (showBox) {
-            place(g, skinBox, textX, oy, Math.min(160, textW));
+        int oy = Math.max(ty + 4, by + 44);
+        if (page == Page.SKIN) {
+            place(g, skinBox, textX, oy, Math.min(180, textW));
             oy += 20;
         }
         int colW = (textW - 4 * (cols - 1)) / cols;
-        int rowH = Math.max(11, Math.min(14, (by + bh - 8 - oy) / Math.max(1, rows)));
+        rowH = Math.max(11, Math.min(rowH, (by + bh - 6 - oy) / Math.max(1, rows)));
         for (int i = 0; i < opts.size(); i++) {
             Option op = opts.get(i);
             int ox = textX + (i % cols) * (colW + 4), oyy = oy + (i / cols) * rowH;
-            boolean hov = hovered(ox, oyy, colW, rowH - 1);
-            if (hov) sprite(g, "row_hover", ox - 2, oyy - 1, colW + 2, rowH);
-            String text = (hov ? "▶ " : "  ") + (i + 1 <= 9 ? (i + 1) + ". " : "") + op.text();
-            g.text(font, fit(text, colW), ox, oyy + 1, hov ? GOLD : TEXT, true);
+            float lit = glow("say" + page + i, hovered(ox, oyy, colW, rowH - 1));
+            if (lit > 0) Ui.round(g, ox, oyy, colW, rowH - 1, Math.min(4, Ui.R), Ui.alpha(Ui.HOVER, lit));
+            if (i < 9) label(g, String.valueOf(i + 1), ox + 4, oyy + (rowH - 8) / 2, Ui.alpha(GOLD, 0.8f));
+            label(g, fit(op.text(), colW - 18), ox + 14 + Math.round(lit * 2), oyy + (rowH - 8) / 2, Theme.mix(TEXT, GOLD, lit));
             region(ox, oyy, colW, rowH - 1, op.action());
         }
     }

@@ -9,6 +9,8 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 import org.altarsmp.pbx.PbxMod;
+import org.altarsmp.pbx.ai.combat.Approach;
+import org.altarsmp.pbx.ai.combat.Duel;
 import org.altarsmp.pbx.ai.combat.ElytraDive;
 import org.altarsmp.pbx.ai.combat.Explosives;
 import org.altarsmp.pbx.ai.combat.Mace;
@@ -68,6 +70,8 @@ public final class Brain {
     private final Dodge dodge = new Dodge();
     private final Teamwork teamwork = new Teamwork();
     private final MissionAgent mission = new MissionAgent();
+    private final Duel duel = new Duel();
+    private final Approach approach = new Approach();
 
     private BotPlayer bound;
     private State state = State.IDLE;
@@ -111,6 +115,87 @@ public final class Brain {
     /** Arrows/bolts/tridents fired this life. */
     public int shots() { return ranged.shotsFired(); }
     public LivingEntity target() { return target; }
+
+    /** The read on the current opponent: who has momentum, what they tend to do. */
+    public Duel duel() { return duel; }
+
+    /** What the feet are up to in a fight ("flanking", "baiting"...), or "". */
+    public String maneuver() { return state == State.FIGHT ? approach.mode() : ""; }
+
+    /** Our place in the queue for this target (0 = closest); see {@link Squads#rank}. */
+    public int rank;
+
+    /** Damage we expect to take over the next {@code ticks}, going by the last few seconds. */
+    public float expectedDamage(int ticks) {
+        return Math.min(9f, takenEma * 0.04f / 5f * ticks);
+    }
+
+    // --- never giving up ------------------------------------------------------------------
+
+    /** The enemy we are after, kept through losing sight of them, our own death and theirs. */
+    private UUID quarry;
+    private long quarryAt;
+    private int stale;
+    private double staleBest = Double.MAX_VALUE;
+    private UUID shunned;
+    private long shunnedUntil;
+
+    public UUID quarry() { return quarry; }
+
+    private boolean relentless() {
+        if (!bot.has(Style.RELENTLESS) || !PbxMod.config().relentless) return false;
+        if (bot.mode != Mode.HOSTILE && bot.mode != Mode.NEUTRAL) return false;
+        Order.Type o = bot.order.type;
+        return (o == Order.Type.NONE || o == Order.Type.ATTACK) && Missions.assignment(bot) == null;
+    }
+
+    /** Call the hunt off (a command, a truce, or our quarry died). */
+    public void forgetQuarry() {
+        if (quarry != null) threats.remove(quarry);
+        quarry = null;
+    }
+
+    /** Somebody died: a bot that was only fighting back is satisfied; a hostile one waits for a player to respawn. */
+    public void onDeathOf(LivingEntity who) {
+        UUID id = who.getUUID();
+        threats.remove(id);
+        if (id.equals(quarry) && (bot.mode != Mode.HOSTILE || who instanceof BotPlayer)) quarry = null;
+    }
+
+    /**
+     * Nothing has happened for a while although we have a target: they are somewhere we can't walk to, or
+     * we keep trying the same thing. Try something else, in the order a person would.
+     */
+    private boolean unstick(BotPlayer p) {
+        if (ctx.dist < staleBest - 1.5 || ctx.dist < 3.5 && p.hasLineOfSight(target)) {
+            staleBest = ctx.dist;
+            stale = 0;
+            return false;
+        }
+        if (++stale < 100) return false;
+        if (stale == 100) {
+            nav.reset();
+            dig.prime();
+            strafeDir = -strafeDir;
+            approach.reset();
+        } else if (stale == 160 && tactics.desperatePearl(ctx)) {
+            staleBest = Double.MAX_VALUE;
+            return true;
+        } else if (stale == 240 && Crowd.of((ServerLevel) p.level()).list(p.position(), 24).stream()
+                .anyMatch(o -> o != target && isEnemy(p, o) && (bot.mode == Mode.HOSTILE || threats.containsKey(o.getUUID())))) {
+            // Somebody else is easier to get at: them first, back to this one later.
+            shunned = target.getUUID();
+            shunnedUntil = now() + 160;
+            if (shunned.equals(quarry)) quarry = null;
+            stale = 0;
+            staleBest = Double.MAX_VALUE;
+        } else if (stale >= 300) {
+            stale = 0;
+            staleBest = Double.MAX_VALUE;
+            nav.clearProgress();
+        }
+        return false;
+    }
     public String lastNote() { return lastNote; }
 
     public void note(String what) {
@@ -150,6 +235,11 @@ public final class Brain {
         life.reset();
         boating.reset();
         dodge.reset();
+        duel.reset();
+        approach.reset();
+        stale = 0;
+        staleBest = Double.MAX_VALUE;
+        rank = 0;
         teamwork.reset();
         mission.reset();
         nav.reset();
@@ -231,6 +321,8 @@ public final class Brain {
 
     /** Called when something hurts this bot: maybe jump-reset the knockback. */
     public void hurtBy(LivingEntity attacker) {
+        if (attacker == target) duel.taken(now());
+        stale = 0;
         // Getting hit makes people switch strafe direction - it breaks the other player's tracking.
         if (bound != null && ThreadLocalRandom.current().nextFloat() < 0.45f) {
             strafeDir = -strafeDir;
@@ -264,6 +356,11 @@ public final class Brain {
 
     public void hunt(UUID quarry, int ticks) {
         threats.put(quarry, now() + ticks);
+    }
+
+    /** Tick of the last hit taken. */
+    public long lastHurt() {
+        return lastHurtTick;
     }
 
     public boolean inDanger() {
@@ -300,9 +397,10 @@ public final class Brain {
         for (ServerPlayer sp : Crowd.of((ServerLevel) p.level()).humans()) {
             nearest2 = Math.min(nearest2, sp.distanceToSqr(p));
         }
-        double far = PbxMod.config().farThinkDistance;
+        double far = Budget.eased(PbxMod.config().farThinkDistance);
         farAway = far > 0 && nearest2 > far * far;
         double r = PbxMod.config().dormantDistance;
+        if (r > 0) r = Math.max(12, Budget.eased(r));
         return r > 0 && nearest2 > r * r;
     }
 
@@ -327,8 +425,25 @@ public final class Brain {
         }
     }
 
+    private org.altarsmp.pbx.practice.DrillBrain drills;
+
+    private boolean resting;
+
+    /** Standing around with no player anywhere near. */
+    public boolean resting() {
+        return resting;
+    }
+
     private void tickBrain(BotPlayer p) {
         long tick = now();
+        resting = false;
+        if (bot.drill != null) {
+            if (drills == null) drills = new org.altarsmp.pbx.practice.DrillBrain();
+            ServerPlayer trainee = bot.practice == null ? null : p.level().getServer().getPlayerList().getPlayer(bot.practice);
+            ctx.update(trainee, tick);
+            drills.tick(bot, body, aim, nav, bot.drill, trainee);
+            return;
+        }
         if (--dormantCheck <= 0) {
             dormantCheck = 20;
             dormant = computeDormant(p);
@@ -343,6 +458,7 @@ public final class Brain {
             if (target == null) {
                 body.stop();
                 body.apply();
+                resting = true;
                 return;
             }
         }
@@ -506,7 +622,7 @@ public final class Brain {
 
     private void think(BotPlayer p) {
         long tick = now();
-        threats.entrySet().removeIf(e -> e.getValue() < tick);
+        if (!threats.isEmpty()) threats.entrySet().removeIf(e -> e.getValue() < tick);
         if (!p.isAlive()) {
             state = State.DEAD;
             return;
@@ -535,7 +651,17 @@ public final class Brain {
             ledgeTimer = 0;
             aim.reset();
         }
+        if (target != chosen) {
+            stale = 0;
+            staleBest = Double.MAX_VALUE;
+        }
         target = chosen;
+        if (chosen instanceof ServerPlayer && relentless()) {
+            quarry = chosen.getUUID();
+            quarryAt = tick;
+            // The grudge lasts as long as the fight does, not a fixed 20 seconds.
+            threats.merge(quarry, tick + 400, Math::max);
+        }
         updatePlaystyle(p);
         readPop(chosen);
         if (retreatTicks > 0) {
@@ -599,25 +725,34 @@ public final class Brain {
         double leash = bot.leash;
         LivingEntity best = null;
         double bestScore = Double.MAX_VALUE;
-        double range = mode == Mode.GUARD ? Math.max(bot.guardRadius + 8, 16) : 32;
+        Crowd crowd = Crowd.of(level);
+        boolean hunting = relentless();
+        // Big brawls: everyone has someone close, so nobody needs to look far.
+        double range = mode == Mode.GUARD ? Math.max(bot.guardRadius + 8, 16)
+                : crowd.size() > 150 ? 24 : Math.max(16, PbxMod.config().sightRange);
         double range2 = range * range;
         UUID focus = Squads.focus(bot), peel = Squads.peelTarget(bot);
         boolean holdFire = Missions.holdFire(bot);
         boolean onMission = Missions.assignment(bot) != null;
-        for (ServerPlayer other : Crowd.of(level).list(p.position(), range)) {
+        for (ServerPlayer other : crowd.list(p.position(), range)) {
             double d2 = p.distanceToSqr(other);
             if (d2 > range2 || !isEnemy(p, other)) continue;
+            if (shunned != null && shunned.equals(other.getUUID())) {
+                if (now() < shunnedUntil && d2 > 16) continue;
+                if (now() >= shunnedUntil) shunned = null;
+            }
             double d = Math.sqrt(d2);
+            boolean known = hunting && other.getUUID().equals(quarry);
             boolean threat = threats.containsKey(other.getUUID());
             boolean rival = !bot.team.isEmpty() && Relations.any() && Relations.hostile(bot.team, Relations.teamOf(other));
             // Stealth before the go: only answer fights. Defenders don't chase far from what they hold.
             if (holdFire && !threat) continue;
             if (onMission && p.getLastHurtByMob() != other && Missions.tooFar(bot, other.position())) continue;
-            if (mode == Mode.NEUTRAL && !threat && !rival) continue;
+            if (mode == Mode.NEUTRAL && !threat && !rival && !known) continue;
             if (mode == Mode.CIVILIAN && !threat && mode != Mode.PEACEFUL) continue;
             if (mode == Mode.GUARD && !threat && (bot.guardPost == null
                     || other.position().distanceTo(Vec3.atCenterOf(bot.guardPost)) > bot.guardRadius)) continue;
-            if (!threat && anchor != null && other.position().distanceTo(anchor) > leash) continue;
+            if (!threat && !known && anchor != null && other.position().distanceTo(anchor) > leash) continue;
             boolean isFocus = other.getUUID().equals(focus);
             boolean isPeel = other.getUUID().equals(peel) && d < 20;
             float theirHp = other.getHealth() + other.getAbsorptionAmount();
@@ -630,11 +765,25 @@ public final class Brain {
             // The raycast is the expensive part: skip it for anyone who can't win even if seen.
             if (base >= bestScore) continue;
             boolean sight = p.hasLineOfSight(other);
-            if (!sight && !threat && d > 10) continue;
+            if (!sight && !threat && !known && d > 10) continue;
             double score = base + (sight ? 0 : 8);
             if (score < bestScore) {
                 bestScore = score;
                 best = other;
+            }
+        }
+        // Nobody in sight, but we haven't finished with someone: go and find them.
+        if (best == null && hunting && quarry != null) {
+            Player q = level.getPlayerByUUID(quarry);
+            double pr = PbxMod.config().pursuitRange;
+            if (q == null) {
+                if (now() - quarryAt > 6000) quarry = null;       // gone (logged out, another world)
+            } else if (!q.isAlive()) {
+                if (mode != Mode.HOSTILE) forgetQuarry();
+            } else if (!isEnemy(p, q)) {
+                if (Squads.allied(bot, q)) forgetQuarry();
+            } else if (p.distanceToSqr(q) < pr * pr) {
+                return q;
             }
         }
         if (best != null || mode == Mode.PEACEFUL) return best;
@@ -662,6 +811,7 @@ public final class Brain {
     /** Teams, ownership and config decide who is an enemy. */
     public boolean isEnemy(BotPlayer self, Player other) {
         if (other == self || !other.isAlive() || other.isSpectator()) return false;
+        if (org.altarsmp.pbx.practice.Practice.offLimits(bot, other)) return false;
         if (other.isCreative() && PbxMod.config().ignoreCreative) return false;
         // The owner is safe - until they start the fight themselves.
         if (bot.owner != null && bot.owner.equals(other.getUUID()) && !threats.containsKey(other.getUUID())) return false;
@@ -683,7 +833,8 @@ public final class Brain {
             Bot o = ob.bot();
             if (!bot.team.isEmpty() && bot.team.equals(o.team)) return false;
             if (bot.owner != null && bot.owner.equals(o.owner)) return false;
-            if (!PbxMod.config().botsFightBots) return threats.containsKey(other.getUUID());
+            // A stray sweep or arrow in a crowd is no reason to turn on each other: only if they really are after us.
+            if (!PbxMod.config().botsFightBots) return threats.containsKey(other.getUUID()) && o.brain().target() == self;
             return true;
         }
         if (!PbxMod.config().botsFightPlayers) return threats.containsKey(other.getUUID());
@@ -724,7 +875,7 @@ public final class Brain {
 
     /** No orders, roaming on, someone around to see it: walk about and do chores. */
     private boolean roams(BotPlayer p) {
-        return bot.has(Style.ROAM) && PbxMod.config().botsRoam && bot.order.type == Order.Type.NONE
+        return bot.has(Style.ROAM) && PbxMod.config().botsRoam && Budget.strain() < 3 && bot.order.type == Order.Type.NONE
                 && bot.mode != Mode.GUARD && bot.mode != Mode.DUELIST && !dormant && !p.isPassenger();
     }
 
@@ -765,6 +916,8 @@ public final class Brain {
         }
         ranged.cancelPreload(ctx);
         if (life.hobby()) life.stopHobby(ctx);
+        duel.watch(ctx);
+        if (unstick(p)) return;
         // They went out on the water: get (or make) a boat and go after them. Fight from it.
         if (boating.tick(ctx, life)) {
             if (boating.riding(ctx)) {
@@ -793,10 +946,14 @@ public final class Brain {
         if ((p.tickCount + p.getId()) % 10 == 0) outnumberedBy = countOdds(p);
         // Low health: pull out to heal if there is anything to heal with. Badly outnumbered and hurt:
         // fall back to the team even without heals (a human doesn't 1v3 on half health).
-        boolean heals = body.has(Gear.GAPPLE) || body.has(Gear.SPLASH_HEAL) || body.has(Gear.DRINK_HEAL);
+        int pullOut = PbxMod.config().retreatHealth;
         boolean swarmed = outnumberedBy >= 2 && ctx.hp() <= 12 && bot.difficulty.ordinal() >= 1;
-        if (bot.has(Style.RETREAT) && retreatTicks == 0 && retreatCooldown == 0 && !Missions.neverRetreat(bot)
-                && ((heals && ctx.hp() <= (aggression < -0.35f ? 9 : 6)) || swarmed)) {
+        // One more hit and they are dead: nobody runs from that.
+        boolean nearlyWon = target.getHealth() + target.getAbsorptionAmount() <= Math.min(5f, ctx.hp()) && ctx.dist < 5
+                && !Gear.TOTEM.test(target.getOffhandItem());
+        if (pullOut > 0 && !nearlyWon && retreatTicks == 0 && retreatCooldown == 0 && bot.has(Style.RETREAT)
+                && (swarmed || ctx.hp() <= (aggression < -0.35f ? pullOut + 3 : pullOut)) && !Missions.neverRetreat(bot)
+                && (swarmed || body.has(Gear.GAPPLE) || body.has(Gear.SPLASH_HEAL) || body.has(Gear.DRINK_HEAL))) {
             retreatTicks = 120;
             retreatCooldown = 300;
             dive.newRetreat();
@@ -822,16 +979,25 @@ public final class Brain {
             keepDistance(p, 3.2);
             return;
         }
+        if (tactics.pearlCatch(ctx)) return;
         boolean far = ctx.dist > 8;
+        // The front row is full: keep the ring, shoot if we can, wait for a place.
+        int seats = PbxMod.config().maxMeleeAttackers;
+        boolean ringed = seats > 0 && rank >= seats && ctx.dist < 14 && ctx.boxDistance() > 2.2 && !swarmedRing(p);
         if (far && dive.capable(ctx) && dive.tick(ctx, mace, false, survival.consuming())) return;
         // A loaded crossbow fires as they walk in, before the sword comes out.
         if (!ranged.busy() && ranged.opener(ctx)) return;
         if (far && tactics.pearl(ctx, false)) return;
-        boolean ranger = (Squads.role(bot) == Squads.Role.RANGER || Missions.overwatch(bot)) && Ranged.armed(ctx);
+        boolean ranger = (ringed || Squads.role(bot) == Squads.Role.RANGER || Missions.overwatch(bot)) && Ranged.armed(ctx);
         boolean unreachable = ctx.dist > 3.5 && ((target.isInWater() && !p.isInWater() && ctx.flat > 4)
-                || (nav.stuck() && ctx.dy > 2.5));
+                || (nav.stuck() && ctx.dy > 2.5) || stale > 100);
         if (ranged.busy() || ((far || ranger || unreachable) && ranged.tick(ctx, ranger, unreachable))) {
             if (ranged.busy()) rangedFootwork(p);
+            return;
+        }
+        if (ringed) {
+            aim.at(body, target, bot.difficulty);
+            approach.ring(ctx, rank, strafeDir);
             return;
         }
         // Squad ranger between shots: hang back behind the fighters.
@@ -883,6 +1049,11 @@ public final class Brain {
         return sideX * look.x + sideZ * look.z > 0 ? -1 : 1;
     }
 
+    /** On the ring but somebody is right on us: that is our fight then. */
+    private boolean swarmedRing(BotPlayer p) {
+        return target.getLastHurtByMob() != p && now() - lastHurtTick < 20 && ctx.dist < 4;
+    }
+
     private int jitterTimer;
     private int jitterDir;
 
@@ -905,7 +1076,9 @@ public final class Brain {
             if (dig.tick(ctx)) return build.mining();
 
             Vec3 goal = target.position();
-            if (bot.difficulty.predicts) goal = goal.add(target.getKnownMovement().scale(Math.min(8, ctx.dist / 2)));
+            if (bot.difficulty.predicts) goal = goal.add(target.getKnownMovement().multiply(1, 0, 1).scale(Math.min(12, ctx.dist / 2)));
+            if (approach.dance(ctx, strafeDir)) return false;
+            goal = approach.goal(ctx, goal);
             if (ctx.dy > 3 && ctx.flat < 4 && bot.has(Style.PLACE_BLOCKS) && !nav.hasPath()) {
                 if (nav.pillar(body, aim)) return false;
             }
@@ -976,6 +1149,19 @@ public final class Brain {
             }
         }
         int side = trapped ? jitterDir : strafeDir;
+        // Good players read the exchange: in as our swing comes back, out while theirs is ready.
+        if (!trapped && !flank && ledge == null && bot.has(Style.DUEL_SENSE)) {
+            double[] step = duel.step(ctx, reach, strafeDir, slotting ? strafeDir : 0);
+            if (step != null) {
+                separate(p);
+                double sx = step[0] + sepX, sz = step[1] + sepZ;
+                if (Math.hypot(sx, sz) < 0.05) body.stop();
+                else body.moveToward(sx, sz, 1f);
+                body.sprint(melee.maySprint() && step[2] > 0 && body.forwardInput() > 0.3f);
+                if (p.horizontalCollision && p.onGround()) body.jump();
+                return false;
+            }
+        }
         Vec3 to = target.position().subtract(p.position());
         double sideX = -to.z * side, sideZ = to.x * side;
         double want = flank ? 1.8 : trapped ? reach - 0.45 : reach - 0.6;
@@ -1118,6 +1304,7 @@ public final class Brain {
         if (dive.airborne() || dive.tick(ctx, mace, true, survival.consuming())) return;
         if (ctx.dist < 6 && tactics.windEscape(ctx)) return;
         if (ctx.dist < 10 && tactics.pearl(ctx, true)) return;
+        if (ctx.dist < 5 && ctx.hp() < 8 && survival.chorus(ctx)) return;
         Vec3 safe = fallbackPoint(p);
         if (safe != null) nav.moveTo(body, safe, true, true);
         else nav.flee(body, target.position(), true);
@@ -1156,8 +1343,10 @@ public final class Brain {
         }
         double angle = (bot.id.hashCode() & 7) * (Math.PI / 4.0);
         double radius = 2.5 + ((bot.id.hashCode() >> 3) & 3);
-        Vec3 spot = leader.position().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
-        if (horizontal(p.position(), spot) > 1.5) {
+        Vec3 spot = org.altarsmp.pbx.ai.team.Formations.slot(bot, leader, now());
+        boolean shaped = spot != null;
+        if (!shaped) spot = leader.position().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+        if (horizontal(p.position(), spot) > (shaped ? 0.8 : 1.5)) {
             nav.moveTo(body, spot, d > 7, true);
         } else {
             body.stop();

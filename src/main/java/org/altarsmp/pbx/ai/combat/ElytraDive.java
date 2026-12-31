@@ -271,7 +271,7 @@ public final class ElytraDive {
         escaping = escape;
         boosts = 0;
         windUsed = false;
-        windTakeoff = c.body.has(Gear.WIND_CHARGE) && c.d.combo >= 0.55f
+        windTakeoff = c.body.has(Gear.WIND_CHARGE) && c.d.combo >= 0.55f && Gear.launchesWell(c.self())
                 && !c.self().getCooldowns().isOnCooldown(new ItemStack(Items.WIND_CHARGE));
         stunFollowUp = false;
         phase = Phase.TAKEOFF;

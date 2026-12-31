@@ -34,6 +34,8 @@ public final class BotPlayer extends ServerPlayer {
 
     private Bot bot;
     private Vec3 lastStep = Vec3.ZERO;
+    private double chunkX;
+    private double chunkZ;
 
     public BotPlayer(MinecraftServer server, ServerLevel level, GameProfile profile, int viewDistance) {
         super(server, level, profile, info(viewDistance));
@@ -56,7 +58,12 @@ public final class BotPlayer extends ServerPlayer {
     public void tick() {
         if (tickCount % 10 == 0) {
             connection.resetPosition();
-            level().getChunkSource().move(this);
+            // Only when it has gone somewhere: updating the chunk map is not free with hundreds of bots.
+            if (distanceToSqr(chunkX, getY(), chunkZ) > 1 || tickCount % 200 == 0) {
+                chunkX = getX();
+                chunkZ = getZ();
+                level().getChunkSource().move(this);
+            }
         }
         Vec3 before = position();
         try {
@@ -65,6 +72,12 @@ public final class BotPlayer extends ServerPlayer {
             }
         } catch (Throwable t) {
             if (tickCount % 200 == 0) PbxMod.LOG.warn("PBX brain tick failed for {}", getGameProfile().name(), t);
+        }
+        // Nobody near, standing still, nothing happening to it: a quarter of the physics is plenty.
+        if (bot != null && bot.brain().resting() && onGround() && hurtTime == 0 && !isOnFire() && getHealth() >= getMaxHealth()
+                && getDeltaMovement().horizontalDistanceSqr() < 1.0E-4 && (tickCount + getId() & 3) != 0) {
+            lastStep = Vec3.ZERO;
+            return;
         }
         super.tick();
         try {
@@ -89,10 +102,32 @@ public final class BotPlayer extends ServerPlayer {
         return super.causeFallDamage(distance, multiplier, source);
     }
 
+    /** The locator bar compares every player with every other one on every step. Bots have no screen to show it on. */
+    @Override public boolean isReceivingWaypoints() { return false; }
+
+    /** Nothing listens to a bot's inventory: no screen to keep in step. */
+    @Override public void initInventoryMenu() { }
+
     @Override public Vec3 getKnownMovement() { return lastStep; }
     @Override public boolean isEffectiveAi() { return true; }
     @Override public boolean isClientAuthoritative() { return false; }
     @Override public boolean canSimulateMovement() { return true; }
+
+    /** In a big crowd everyone shoves everyone: every other tick looks the same and costs half. */
+    @Override
+    protected void pushEntities() {
+        if ((tickCount + getId() & 1) == 0 && (org.altarsmp.pbx.ai.Budget.strain() > 0 || PbxMod.bots().count() > 60)) return;
+        super.pushEntities();
+    }
+
+    /** A kit on the ground is up to forty stacks. After a big fight that is thousands of items, so they go sooner. */
+    @Override
+    public net.minecraft.world.entity.item.ItemEntity drop(net.minecraft.world.item.ItemStack stack, boolean scatter, boolean thrown) {
+        var item = super.drop(stack, scatter, thrown);
+        int seconds = PbxMod.config().botDropSeconds;
+        if (item != null && isDeadOrDying() && seconds > 0 && seconds < 300) item.age = 6000 - seconds * 20;
+        return item;
+    }
 
     public void revive() {
         unsetRemoved();

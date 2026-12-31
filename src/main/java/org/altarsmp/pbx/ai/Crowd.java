@@ -6,6 +6,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl;
 import net.minecraft.world.phys.Vec3;
 import org.altarsmp.pbx.core.BotPlayer;
 import org.altarsmp.pbx.util.Gear;
@@ -30,13 +31,17 @@ public final class Crowd {
     private final List<ServerPlayer> divers = new ArrayList<>();
     private final List<ServerPlayer> humans = new ArrayList<>();
     private List<AbstractArrow> arrows;
+    private List<ThrownEnderpearl> pearls;
     private final ServerLevel level;
+
+    private int size;
 
     private Crowd(ServerLevel level) {
         this.level = level;
         for (ServerPlayer p : level.players()) {
             if (p.isRemoved() || p.isSpectator()) continue;
             cells.computeIfAbsent(key(Mth.floor(p.getX()) >> 4, Mth.floor(p.getZ()) >> 4), k -> new ArrayList<>(4)).add(p);
+            size++;
             if (!(p instanceof BotPlayer)) humans.add(p);
             if (!p.onGround() && Gear.MACE.test(p.getMainHandItem())) divers.add(p);
         }
@@ -89,12 +94,28 @@ public final class Crowd {
 
     /** Arrows and tridents in flight, gathered once on first use each tick. */
     public List<AbstractArrow> arrows() {
-        if (arrows == null) {
-            arrows = new ArrayList<>();
-            for (Entity e : level.getAllEntities()) {
-                if (e instanceof AbstractArrow a && a.isAlive() && a.getDeltaMovement().lengthSqr() > 0.25) arrows.add(a);
-            }
-        }
+        if (arrows == null) scan();
         return arrows;
+    }
+
+    /** Ender pearls in flight. */
+    public List<ThrownEnderpearl> pearls() {
+        if (pearls == null) scan();
+        return pearls;
+    }
+
+    private void scan() {
+        arrows = new ArrayList<>();
+        pearls = new ArrayList<>();
+        for (Entity e : level.getAllEntities()) {
+            if (e instanceof AbstractArrow a) {
+                if (a.isAlive() && a.getDeltaMovement().lengthSqr() > 0.25) arrows.add(a);
+            } else if (e instanceof ThrownEnderpearl t && t.isAlive()) pearls.add(t);
+        }
+    }
+
+    /** Players of any kind in this world. */
+    public int size() {
+        return size;
     }
 }

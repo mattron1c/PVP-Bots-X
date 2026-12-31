@@ -57,6 +57,8 @@ public final class Squads {
         public UUID focus;
         public String focusName = "";
         public UUID peelTarget;
+        /** Who is holding the front while the others go round. */
+        UUID bait;
         public String peelFor = "";
         public Vec3 centroid = Vec3.ZERO;
         public Bot leader;
@@ -87,6 +89,9 @@ public final class Squads {
     static String keyOf(Bot b) {
         if (b.team != null && !b.team.isEmpty()) return "t:" + b.team;
         if (b.owner != null) return "o:" + b.owner;
+        // No team, but bots don't fight each other: whoever is on the same player works together.
+        if (PbxMod.config().packTactics && !PbxMod.config().botsFightBots && b.brain().target() instanceof ServerPlayer sp && !(sp instanceof BotPlayer))
+            return "p:" + sp.getUUID();
         return null;
     }
 
@@ -255,12 +260,44 @@ public final class Squads {
             if (!b.alive()) continue;
             String k = keyOf(b);
             if (k == null) continue;
-            Squad s = squads.computeIfAbsent(k, kk -> new Squad(kk, kk.startsWith("t:") ? kk.substring(2) : ownerName(server, b.owner)));
+            Squad s = squads.computeIfAbsent(k, kk -> new Squad(kk, kk.startsWith("t:") ? kk.substring(2) : kk.startsWith("p:") ? "pack" : ownerName(server, b.owner)));
             s.members.add(b);
             byBot.put(b.id, s);
         }
         squads.values().removeIf(s -> s.members.isEmpty());
         for (Squad s : squads.values()) think(server, s, now);
+        queue(bots);
+    }
+
+    /**
+     * Who gets to swing. Per target, the bots on it are ranked by distance; whoever already has a place
+     * keeps it unless they fall well behind, so the front row doesn't flicker.
+     */
+    private static void queue(java.util.Collection<Bot> bots) {
+        int seats = PbxMod.config().maxMeleeAttackers;
+        if (seats <= 0) return;
+        Map<LivingEntity, List<Bot>> on = new java.util.IdentityHashMap<>();
+        for (Bot b : bots) {
+            if (!b.alive()) continue;
+            LivingEntity t = b.brain().target();
+            if (t == null) b.brain().rank = 0;
+            else on.computeIfAbsent(t, k -> new ArrayList<>(4)).add(b);
+        }
+        for (var e : on.entrySet()) {
+            List<Bot> l = e.getValue();
+            if (l.size() <= seats) {
+                for (Bot b : l) b.brain().rank = 0;
+                continue;
+            }
+            Vec3 at = e.getKey().position();
+            Map<Bot, Double> d = new java.util.IdentityHashMap<>();
+            for (Bot b : l) {
+                double hp = hp(b.entity());
+                d.put(b, b.entity().position().distanceTo(at) - (b.brain().rank < seats ? 2.5 : 0) + (hp < 8 ? 4 : 0));
+            }
+            l.sort(Comparator.comparingDouble(d::get));
+            for (int i = 0; i < l.size(); i++) l.get(i).brain().rank = i;
+        }
     }
 
     private static String ownerName(MinecraftServer server, UUID owner) {
@@ -379,8 +416,9 @@ public final class Squads {
             }
         }
 
-        // Surround slots: everyone on the same target keeps its own angle around them, spaced evenly,
-        // assigned in the order they already stand so nobody has to cross through the target.
+        // Surround slots. The bot the target is looking at holds the front and keeps their attention;
+        // the others spread evenly round the rest, in the order they already stand so nobody has to
+        // cross through the target. Two bots end up front and back, three in a triangle.
         Map<LivingEntity, List<Bot>> on = new HashMap<>();
         for (Bot m : fighting) {
             if (s.roles.get(m.id) == Role.RANGER) continue;
@@ -391,11 +429,26 @@ public final class Squads {
             if (list.size() < 2) continue;
             Vec3 t = e.getKey().position();
             list.sort(Comparator.comparingDouble(m -> Math.atan2(m.entity().getZ() - t.z, m.entity().getX() - t.x)));
-            double a0 = Math.atan2(list.get(0).entity().getZ() - t.z, list.get(0).entity().getX() - t.x);
-            double step = Math.PI * 2 / list.size();
+            Vec3 look = e.getKey().getLookAngle();
+            double facing = Math.atan2(look.z, look.x);
+            int front = 0;
+            double closest = 9;
             for (int i = 0; i < list.size(); i++) {
-                Bot m = list.get(i);
-                s.slots.put(m.id, a0 + step * i);
+                double a = Math.atan2(list.get(i).entity().getZ() - t.z, list.get(i).entity().getX() - t.x);
+                double off = Math.abs(Math.atan2(Math.sin(a - facing), Math.cos(a - facing)))
+                        - (list.get(i).id.equals(s.bait) ? 0.6 : 0);
+                if (off < closest) {
+                    closest = off;
+                    front = i;
+                }
+            }
+            s.bait = list.get(front).id;
+            double a0 = Math.atan2(list.get(front).entity().getZ() - t.z, list.get(front).entity().getX() - t.x);
+            int seats = Math.min(list.size(), Math.max(2, PbxMod.config().maxMeleeAttackers <= 0 ? list.size() : PbxMod.config().maxMeleeAttackers));
+            double step = Math.PI * 2 / seats;
+            for (int i = 0; i < list.size(); i++) {
+                Bot m = list.get((front + i) % list.size());
+                s.slots.put(m.id, a0 + step * (i % seats));
                 if (i > 0) s.roles.putIfAbsent(m.id, Role.FLANKER);
             }
         }
@@ -434,6 +487,7 @@ public final class Squads {
 
     /** Team chat: only real players on the same team (or the owner) hear it. */
     public static void say(MinecraftServer server, Squad s, Bot speaker, String line) {
+        if (!PbxMod.config().chatter) return;
         Component msg = Component.literal("[" + s.label + "] <" + speaker.name + "> " + line);
         Set<UUID> sent = new HashSet<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {

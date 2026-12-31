@@ -39,7 +39,16 @@ public final class PbxConfig {
     public boolean randomBotsUseSkinOwnerName = false;
     /** Remember skins of real players who join, for the random pool. */
     public boolean harvestJoinedSkins = true;
+    /** Bots talk in chat (kill messages, team callouts, mission calls). Off = not a word from any of them. */
     public boolean chatter = true;
+    /** Client logo beside new bots' names: "random", "off", or lunar / essential / dawn / oneclient / norisk. */
+    public String clientLogos = "random";
+    /** With "random": how many new bots out of 100 show a client logo at all. The rest look like plain players. */
+    public int clientLogoChance = 8;
+    /** Bots show a believable ping in the tab list instead of 0 ms. */
+    public boolean fakePing = true;
+    /** Bots refill their kit when they have been out of a fight for ten seconds. */
+    public boolean autoRestock = false;
 
     // --- mass spawning (/pbx mass ...) ---
     /** Mode for mass-spawned bots: neutral means they only fight back. */
@@ -54,7 +63,27 @@ public final class PbxConfig {
     public String massKit = "";
     public String massDifficulty = "";
 
+    // --- fighting ---
+    /** Bots never give up a fight: they keep hunting the same enemy until one of them dies. */
+    public boolean relentless = true;
+    /** How far a relentless bot follows its enemy. */
+    public int pursuitRange = 96;
+    /** How far hostile bots notice enemies. */
+    public int sightRange = 40;
+    /** How many bots swing at one target at a time; the rest hold a ring round it (0 = everyone). */
+    public int maxMeleeAttackers = 6;
+    /** Health (half hearts) below which a bot that can heal pulls out. 0 = never. */
+    public int retreatHealth = 6;
+    /** Teamless bots fighting the same player work as a pack (only when bots don't fight each other). */
+    public boolean packTactics = true;
+
     // --- performance ---
+    /** Watches the tick time and lets bots do less while the server struggles, more again once it breathes. */
+    public boolean autoPerformance = true;
+    /** Bots count as players for mob spawning. Off: only real players bring mobs, however many bots stand around. */
+    public boolean botsWakeMobs = false;
+    /** Items a dead bot drops vanish after this many seconds (0 = five minutes, as usual). */
+    public int botDropSeconds = 90;
     /** Grid path searches allowed per tick across all bots (the rest wait a tick). */
     public int pathSearchesPerTick = 6;
     /** Idle bots with no real player this close think 4x less often. */

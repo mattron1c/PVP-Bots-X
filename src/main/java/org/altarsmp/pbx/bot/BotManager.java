@@ -166,28 +166,50 @@ public final class BotManager {
         bot.team = req.team == null ? "" : req.team;
         bot.home = req.pos;
         bot.dimension = req.level.dimension();
-        bot.chatter = PbxMod.config().chatter;
-        applyStyleDefaults(bot);
+        bot.client = ClientBrand.forNew(PbxMod.config().clientLogos);
+        suitStyle(bot);
         randomSkin.ifPresent(s -> setSkinData(bot, "random", s));
         if (skinMode.equals("default")) bot.skin = "default";
         bots.put(id, bot);
         place(bot, req.level, req.pos, req.yaw, true);
+        suitStyle(bot);         // again, now that "random" has turned into a real kit
         if (skinMode.startsWith("name:") || skinMode.startsWith("uuid:")) changeSkin(bot, skinMode, null);
         if (skinMode.equals("random") && randomSkin.isEmpty()) queueRandomSkin(bot);
         return bot;
     }
 
-    /** Kits imply a fighting style: the mace kit wants the mace, etc. */
-    private static void applyStyleDefaults(Bot bot) {
+    /** Kits imply a fighting style: what lies on the hotbar is what the kit is about, custom kits included. */
+    public static void suitStyle(Bot bot) {
         EnumSet<Style> s = bot.styles;
-        switch (bot.kit) {
-            case "mace", "elytra-mace" -> { s.add(Style.FAVOR_MACE); s.remove(Style.FAVOR_SWORD); }
-            case "axe" -> s.add(Style.FAVOR_AXE);
-            case "spear" -> { s.add(Style.FAVOR_SPEAR); s.remove(Style.FAVOR_SWORD); }
-            case "spear-mace" -> { s.add(Style.FAVOR_SPEAR); s.add(Style.FAVOR_MACE); s.remove(Style.FAVOR_SWORD); }
-            default -> {
+        boolean mace, axe, spear, crystal;
+        if (bot.alive()) {
+            var inv = bot.entity().getInventory();
+            mace = spear = crystal = false;
+            for (int i = 0; i < 9; i++) {
+                var it = inv.getItem(i);
+                mace |= org.altarsmp.pbx.util.Gear.MACE.test(it);
+                spear |= org.altarsmp.pbx.util.Gear.SPEAR.test(it);
+                crystal |= org.altarsmp.pbx.util.Gear.CRYSTAL.test(it) || org.altarsmp.pbx.util.Gear.ANCHOR.test(it);
             }
+            axe = bot.kit.equals("axe") || org.altarsmp.pbx.util.Gear.AXE.test(inv.getItem(0));
+        } else {
+            mace = bot.kit.endsWith("mace");
+            spear = bot.kit.startsWith("spear");
+            axe = bot.kit.equals("axe");
+            crystal = bot.kit.equals("crystal") || bot.kit.equals("anchor");
         }
+        favour(s, Style.FAVOR_MACE, mace);
+        favour(s, Style.FAVOR_SPEAR, spear);
+        favour(s, Style.FAVOR_AXE, axe);
+        favour(s, Style.FAVOR_SWORD, !mace && !spear && !axe);
+        // The spare elytra and mace in a crystal kit are for getting around, not for dive-bombing all fight long.
+        if (crystal && !mace) s.remove(Style.ELYTRA_DIVE);
+        else if (mace) s.add(Style.ELYTRA_DIVE);
+    }
+
+    private static void favour(EnumSet<Style> s, Style style, boolean on) {
+        if (on) s.add(style);
+        else s.remove(style);
     }
 
     public boolean nameTaken(String name) {
@@ -211,7 +233,7 @@ public final class BotManager {
         BotPlayer body = new BotPlayer(server, level, profile, PbxMod.config().botViewDistance);
         body.snapTo(pos.x, pos.y, pos.z, yaw, 0f);
         FakeConnection connection = new FakeConnection();
-        CommonListenerCookie cookie = new CommonListenerCookie(profile, 0, body.clientInformation(), false);
+        CommonListenerCookie cookie = new CommonListenerCookie(profile, PbxMod.config().fakePing ? bot.ping : 0, body.clientInformation(), false);
         server.getPlayerList().placeNewPlayer(connection, body, cookie);
         try {
             body.connection = new FakeListener(server, connection, body, cookie);
@@ -233,6 +255,7 @@ public final class BotManager {
         bot.spawnedTick = server.getTickCount();
         if (gear) bot.kit = PbxMod.kits().apply(body, bot.kit);
         if (!bot.team.isEmpty()) PbxMod.teams().join(bot, bot.team);
+        if (bot.client != ClientBrand.NONE) org.altarsmp.pbx.net.PbxNet.badgesChanged();
         server.getPlayerList().broadcastAll(new ClientboundRotateHeadPacket(body, (byte) (yaw * 256 / 360)), level.dimension());
     }
 
@@ -410,7 +433,7 @@ public final class BotManager {
             killer.stats.killStreak++;
             killer.stats.bestStreak = Math.max(killer.stats.bestStreak, killer.stats.killStreak);
             if (killer.alive()) killer.brain().celebrate(victim.position());
-            if (killer.chatter && killer.entity() != null) {
+            if (killer.chatter && PbxMod.config().chatter && killer.practice == null && killer.entity() != null) {
                 String[] lines = {"gg", "gg ez", "ggs", "too easy", "nice try", "L", "get good", "rip", "gg wp", "1"};
                 String line = lines[java.util.concurrent.ThreadLocalRandom.current().nextInt(lines.length)];
                 server.getPlayerList().broadcastSystemMessage(Component.literal("<" + killer.name + "> " + line), false);
@@ -445,6 +468,7 @@ public final class BotManager {
         attackCacheTick = -1;
         aiPaused = false;
         org.altarsmp.pbx.ai.team.Squads.clear();
+        org.altarsmp.pbx.ai.team.Formations.clear();
         org.altarsmp.pbx.ai.Crowd.clear();
         server = null;
     }
@@ -484,9 +508,20 @@ public final class BotManager {
                 respawn(b);
             }
         }
+        if (PbxMod.config().autoRestock && now % 100 == 0) restock(now);
         org.altarsmp.pbx.ai.team.Squads.tick(server, bots.values());
         org.altarsmp.pbx.ai.mission.Missions.tick(server, bots.values());
         if (now % 6000 == 0) save();
+    }
+
+    /** Fresh kits for bots that have been out of a fight for a while (config: autoRestock). */
+    private void restock(long now) {
+        for (Bot b : bots.values()) {
+            if (!b.alive() || b.practice != null || b.kit.equals("none") || b.brain().target() != null || b.brain().inDanger()) continue;
+            if (now - b.brain().lastHurt() < 200 || b.restockedAt > b.brain().lastHurt()) continue;
+            b.restockedAt = now;
+            PbxMod.kits().apply(b.entity(), b.kit);
+        }
     }
 
     public void respawn(Bot bot) {
@@ -516,7 +551,7 @@ public final class BotManager {
             JsonArray st = new JsonArray();
             b.styles.forEach(s -> st.add(s.name()));
             o.add("styles", st);
-            o.addProperty("styleRev", 7);
+            o.addProperty("styleRev", 10);
             o.addProperty("kit", b.kit);
             o.addProperty("team", b.team);
             o.addProperty("skin", b.skin);
@@ -527,6 +562,8 @@ public final class BotManager {
             o.addProperty("guardRadius", b.guardRadius);
             o.addProperty("respawn", b.respawn);
             o.addProperty("chatter", b.chatter);
+            o.addProperty("client", b.client.name());
+            o.addProperty("formation", b.formation.name());
             if (b.owner != null) o.addProperty("owner", b.owner.toString());
             Vec3 pos = b.isSpawned() ? b.entity().position() : b.home;
             o.addProperty("x", pos.x);
@@ -575,6 +612,8 @@ public final class BotManager {
                             Style.BREAK_WEBS, Style.JUMP_RESET, Style.HIT_SELECT, Style.S_TAP, Style.LAVA, Style.SPRINT_JUMP}) b.styles.add(ns);
                     if (rev < 3) for (Style ns : new Style[]{Style.SPEAR_SPAM, Style.SPEAR_REACH, Style.SPEAR_LUNGE, Style.WIND_CHAIN}) b.styles.add(ns);
                     if (rev < 4) for (Style ns : new Style[]{Style.WIND_PEARL, Style.BACKSTAB, Style.REDIVE}) b.styles.add(ns);
+                    if (rev < 8) for (Style ns : new Style[]{Style.RELENTLESS, Style.FLANK, Style.DUEL_SENSE, Style.PEARL_CATCH,
+                            Style.WEB_RUNNERS, Style.MENDING, Style.CHORUS}) b.styles.add(ns);
                     if (rev < 7) for (Style ns : new Style[]{Style.ROAM, Style.TEAMWORK, Style.DODGE_ARROWS, Style.SOCIAL}) b.styles.add(ns);
                     if (rev < 6) for (Style ns : new Style[]{Style.LIFE_SKILLS, Style.BOAT_CHASE}) b.styles.add(ns);
                     if (rev < 5) for (Style ns : new Style[]{Style.MINE_THROUGH, Style.WALL_WEB, Style.CROUCH_HITS, Style.SMASH_TOTEM}) b.styles.add(ns);
@@ -588,7 +627,14 @@ public final class BotManager {
                 b.leash = o.has("leash") ? o.get("leash").getAsDouble() : 64;
                 b.guardRadius = o.has("guardRadius") ? o.get("guardRadius").getAsDouble() : 12;
                 b.respawn = !o.has("respawn") || o.get("respawn").getAsBoolean();
-                b.chatter = o.has("chatter") && o.get("chatter").getAsBoolean();
+                // Before V13 "chatter" was copied from the server setting; now that setting rules them all.
+                b.chatter = rev < 9 || !o.has("chatter") || o.get("chatter").getAsBoolean();
+                ClientBrand brand = ClientBrand.parse(str(o, "client", ""));
+                // Up to V13 four out of five bots had a logo: old worlds get the new, rarer mix once.
+                if (rev < 10 && "random".equalsIgnoreCase(PbxMod.config().clientLogos)) brand = null;
+                b.client = brand == null ? ClientBrand.forNew(PbxMod.config().clientLogos) : brand;
+                var shape = org.altarsmp.pbx.ai.team.Formations.Shape.parse(str(o, "formation", ""));
+                if (shape != null) b.formation = shape;
                 // V1/V2 made the spawner the owner of every command bot, so they never fought them. Clear that.
                 if (o.has("owner") && rev >= 3) b.owner = UUID.fromString(o.get("owner").getAsString());
                 b.home = new Vec3(o.get("homeX").getAsDouble(), o.get("homeY").getAsDouble(), o.get("homeZ").getAsDouble());
@@ -606,6 +652,7 @@ public final class BotManager {
                     b.stats.kills = s.kills; b.stats.deaths = s.deaths; b.stats.hits = s.hits;
                     b.stats.crits = s.crits; b.stats.smashes = s.smashes; b.stats.damageDealt = s.damageDealt;
                     b.stats.damageTaken = s.damageTaken; b.stats.bestSmash = s.bestSmash; b.stats.bestStreak = s.bestStreak;
+                    b.stats.bestCombo = s.bestCombo;
                 }
                 ServerLevel level = server.getLevel(b.dimension);
                 if (level == null) level = server.overworld();

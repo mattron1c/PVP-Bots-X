@@ -62,7 +62,14 @@ public enum Style {
     ROAM("Roam", "With no orders, wander around home (or with the squad) and chop wood or mine stone.", true),
     TEAMWORK("Teamwork", "Squad play: focus fire, surround, peel for low mates, regroup, share gear, heal mates.", true),
     DODGE_ARROWS("Dodge Arrows", "Shield or side-step incoming arrows; weave in on someone drawing a bow.", true),
-    SOCIAL("Social", "Greet bots, look back and wave at players who stare, hang out with friends.", true);
+    SOCIAL("Social", "Greet bots, look back and wave at players who stare, hang out with friends.", true),
+    RELENTLESS("Relentless", "Never gives up on a fight: keeps hunting the same enemy until one of them dies.", true),
+    FLANK("Flanking", "Curve in, swing wide with the squad, come from behind, bait the first swing.", true),
+    DUEL_SENSE("Duel Sense", "Plan steps ahead: in as our swing is ready, out while theirs is. Learns your habits.", true),
+    PEARL_CATCH("Pearl Catch", "Run or pearl to where an enemy's pearl is going to land.", true),
+    WEB_RUNNERS("Web Runners", "Web an enemy who turns and runs.", true),
+    MENDING("Mend Armour", "Throw XP bottles to repair Mending gear when there is room.", true),
+    CHORUS("Chorus Escape", "Eat chorus fruit to get out from under someone.", true);
 
     public final String label;
     public final String description;

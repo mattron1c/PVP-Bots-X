@@ -22,4 +22,10 @@ public abstract class ChunkMapMixin {
     private void pbx$botsTrackNothing(ServerPlayer player, int x, int z, CallbackInfoReturnable<Boolean> cir) {
         if (player instanceof BotPlayer) cir.setReturnValue(false);
     }
+
+    /** Mob spawning walks every chunk near every player. A hundred bots would mean a hundred players' worth of it. */
+    @Inject(method = "playerIsCloseEnoughForSpawning", at = @At("HEAD"), cancellable = true)
+    private void pbx$botsBringNoMobs(ServerPlayer player, net.minecraft.world.level.ChunkPos pos, CallbackInfoReturnable<Boolean> cir) {
+        if (player instanceof BotPlayer && !org.altarsmp.pbx.PbxMod.config().botsWakeMobs) cir.setReturnValue(false);
+    }
 }

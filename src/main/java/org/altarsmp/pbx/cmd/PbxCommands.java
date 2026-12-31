@@ -239,7 +239,9 @@ public final class PbxCommands {
                         }))));
 
         // --- kits ---
-        root.then(literal("kit")
+        LiteralArgumentBuilder<CommandSourceStack> kitRoot = literal("kit");
+        PracticeCommands.kit(kitRoot);
+        root.then(kitRoot
                 .then(literal("apply").then(sel().then(argument("kit", StringArgumentType.word()).suggests(KITS).executes(c -> {
                     String kit = str(c, "kit").toLowerCase(Locale.ROOT);
                     if (!PbxMod.kits().exists(kit)) return fail(c, "No kit called " + kit + ".");
@@ -247,6 +249,7 @@ public final class PbxCommands {
                     for (Bot b : bots) {
                         b.kit = kit;
                         if (b.alive()) b.kit = PbxMod.kits().apply(b.entity(), kit);
+                        org.altarsmp.pbx.bot.BotManager.suitStyle(b);
                     }
                     return ok(c, "Kit " + kit + " applied to " + bots.size() + " bot(s).");
                 }))))
@@ -319,6 +322,10 @@ public final class PbxCommands {
                     return ok(c, "New bots now spawn with kit " + kit + ".");
                 }))));
         root.then(literal("kits").executes(c -> {
+            if (PbxNet.hasMod(c.getSource().getPlayerOrException())) {
+                PbxNet.open(c.getSource().getPlayerOrException(), "kits", "");
+                return 1;
+            }
             KitMenu.openList(c.getSource().getPlayerOrException(), 0);
             return 1;
         }));
@@ -357,6 +364,12 @@ public final class PbxCommands {
                         .then(argument("radius", IntegerArgumentType.integer(2, 128)).executes(c ->
                                 guard(c, BlockPos.containing(Vec3Argument.getVec3(c, "pos")), IntegerArgumentType.getInteger(c, "radius")))))));
         root.then(MissionCommands.mission());
+        root.then(PracticeCommands.practice());
+        root.then(PracticeCommands.battle());
+        root.then(PracticeCommands.chat());
+        root.then(PracticeCommands.client());
+        root.then(PracticeCommands.formation());
+        root.then(PracticeCommands.bodyguard());
         root.then(MissionCommands.subteam());
         root.then(MissionCommands.relation());
         root.then(MissionCommands.cleanup());
@@ -427,8 +440,31 @@ public final class PbxCommands {
                                 "ignoreCreative", "followTeleport", "dropsOnDeath", "randomSkins", "onlineSkinLookups",
                                 "randomBotsUseSkinOwnerName", "harvestJoinedSkins", "chatter", "showHudInfo", "botsBreakBlocks", "botsLifeSkills",
                                 "botsRoam", "roamRadius", "botsTeamwork", "farThinkDistance", "pathSearchesPerTick", "dormantDistance",
+                                "relentless", "pursuitRange", "sightRange", "maxMeleeAttackers", "retreatHealth", "packTactics",
+                                "clientLogos", "clientLogoChance", "autoPerformance", "botsWakeMobs", "botDropSeconds", "fakePing", "autoRestock", "missionCallouts",
                                 "maxBots", "respawnSeconds", "botViewDistance", "skinPoolTarget", "defaultKit", "defaultDifficulty", "defaultMode"), b))
                         .then(argument("value", StringArgumentType.word()).executes(PbxCommands::config))));
+        root.then(literal("performance").then(argument("preset", StringArgumentType.word())
+                .suggests((x, b) -> SharedSuggestionProvider.suggest(List.of("quality", "balanced", "max"), b)).executes(c -> {
+                    var cfg = PbxMod.config();
+                    String v = str(c, "preset").toLowerCase(Locale.ROOT);
+                    int[] n = switch (v) {
+                        case "quality" -> new int[]{160, 96, 12, 6, 200};
+                        case "balanced" -> new int[]{96, 64, 6, 4, 90};
+                        case "max" -> new int[]{40, 28, 3, 2, 30};
+                        default -> null;
+                    };
+                    if (n == null) return fail(c, "Presets: quality, balanced, max.");
+                    cfg.farThinkDistance = n[0];
+                    cfg.dormantDistance = n[1];
+                    cfg.pathSearchesPerTick = n[2];
+                    cfg.botViewDistance = n[3];
+                    cfg.botDropSeconds = n[4];
+                    cfg.autoPerformance = true;
+                    cfg.botsWakeMobs = v.equals("quality");
+                    PbxMod.saveConfig();
+                    return ok(c, "Performance: " + v + ". Automatic easing stays on; view distance counts for bots spawned from now on.");
+                })));
         root.then(literal("reload").executes(c -> {
             PbxMod.reloadConfig();
             PbxMod.kits().load();
@@ -446,7 +482,7 @@ public final class PbxCommands {
 
     // --- helpers ------------------------------------------------------------------
 
-    private static RequiredArgumentBuilder<CommandSourceStack, String> sel() {
+    static RequiredArgumentBuilder<CommandSourceStack, String> sel() {
         return argument("sel", StringArgumentType.word()).suggests(SELECTORS);
     }
 
@@ -493,15 +529,16 @@ public final class PbxCommands {
         for (Bot b : bots) {
             b.kit = kit;
             if (b.alive()) b.kit = PbxMod.kits().apply(b.entity(), kit);
+            org.altarsmp.pbx.bot.BotManager.suitStyle(b);
         }
     }
 
-    private static int ok(CommandContext<CommandSourceStack> c, String msg) {
+    static int ok(CommandContext<CommandSourceStack> c, String msg) {
         c.getSource().sendSuccess(() -> prefix().append(Component.literal(msg).withStyle(ChatFormatting.GRAY)), false);
         return 1;
     }
 
-    private static int fail(CommandContext<CommandSourceStack> c, String msg) {
+    static int fail(CommandContext<CommandSourceStack> c, String msg) {
         c.getSource().sendFailure(prefix().append(Component.literal(msg)));
         return 0;
     }
@@ -513,7 +550,7 @@ public final class PbxCommands {
         return list.get(0);
     }
 
-    private static List<Bot> select(CommandContext<CommandSourceStack> c) {
+    static List<Bot> select(CommandContext<CommandSourceStack> c) {
         List<Bot> list = resolve(c.getSource(), str(c, "sel"));
         if (list.isEmpty()) throw new IllegalArgumentException("No bots match " + str(c, "sel"));
         return list;
@@ -858,6 +895,14 @@ public final class PbxCommands {
     }
 
     private static int style(CommandContext<CommandSourceStack> c, Boolean value) {
+        if (str(c, "style").equalsIgnoreCase("all") && value != null) {
+            List<Bot> bots = select(c);
+            for (Bot b : bots) for (Style s : Style.values()) {
+                if (value) b.styles.add(s);
+                else b.styles.remove(s);
+            }
+            return ok(c, "Every technique " + (value ? "on" : "off") + " for " + bots.size() + " bot(s).");
+        }
         Style s = Style.parse(str(c, "style"));
         if (s == null) return fail(c, "Unknown style.");
         List<Bot> bots = select(c);

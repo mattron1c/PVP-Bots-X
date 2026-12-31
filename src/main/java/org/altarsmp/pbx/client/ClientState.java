@@ -21,10 +21,10 @@ public final class ClientState {
     public static final class BotView {
         public UUID uuid;
         public String id = "", name = "", mode = "", difficulty = "", kit = "", team = "", skin = "", state = "",
-                note = "", target = "", order = "", held = "";
+                note = "", target = "", order = "", held = "", client = "", formation = "", move = "";
         public boolean alive, respawn, persistent, chatter;
         public double range, hp, absorb, max = 20, x, y, z, dist = -1, damage, bestSmash;
-        public int kills, deaths, hits, crits, smashes, streak;
+        public int kills, deaths, hits, crits, smashes, streak, combo;
         public Set<String> styles = new HashSet<>();
     }
 
@@ -169,6 +169,31 @@ public final class ClientState {
     public static List<StyleInfo> styles = new ArrayList<>();
     public static Map<String, Boolean> config = new LinkedHashMap<>();
     public static int pool, max;
+    /** Kit name to the item id of its picture. */
+    public static Map<String, String> kitIcons = new LinkedHashMap<>();
+    /** Drill id to the viewer's best score. */
+    public static Map<String, String> bests = new LinkedHashMap<>();
+    /** Every server setting as text. */
+    public static Map<String, String> settings = new LinkedHashMap<>();
+    public static Set<String> customKits = new HashSet<>();
+    /** Tick time, bot thinking time and so on, as the server measured them. */
+    public static Map<String, String> perf = new LinkedHashMap<>();
+    /** The last minutes of tick times, newest last. */
+    public static final java.util.ArrayDeque<Float> TICKS = new java.util.ArrayDeque<>();
+
+    public static double perf(String key) {
+        try {
+            return Double.parseDouble(perf.getOrDefault(key, "0"));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static Map<String, String> map(JsonObject root, String key) {
+        Map<String, String> m = new LinkedHashMap<>();
+        if (root.has(key)) root.getAsJsonObject(key).entrySet().forEach(e -> m.put(e.getKey(), e.getValue().getAsString()));
+        return m;
+    }
     public static long receivedAt;
     public static boolean received;
 
@@ -176,6 +201,7 @@ public final class ClientState {
         try {
             JsonObject root = JsonParser.parseString(json).getAsJsonObject();
             List<BotView> list = new ArrayList<>();
+            List<String> styleBits = new ArrayList<>();
             for (JsonElement e : root.getAsJsonArray("bots")) {
                 JsonObject o = e.getAsJsonObject();
                 BotView b = new BotView();
@@ -215,11 +241,13 @@ public final class ClientState {
                 b.crits = (int) d(o, "crits");
                 b.smashes = (int) d(o, "smashes");
                 b.streak = (int) d(o, "streak");
-                if (o.has("styles")) for (JsonElement s : o.getAsJsonArray("styles")) b.styles.add(s.getAsString());
+                b.client = s(o, "client");
+                b.formation = s(o, "formation");
+                b.move = s(o, "move");
+                b.combo = (int) d(o, "combo");
+                styleBits.add(s(o, "styles"));
                 list.add(b);
             }
-            list.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
-            bots = list;
             kits = strings(root.getAsJsonArray("kits"));
             modes = strings(root.getAsJsonArray("modes"));
             difficulties = strings(root.getAsJsonArray("difficulties"));
@@ -229,6 +257,32 @@ public final class ClientState {
                 st.add(new StyleInfo(s(o, "id"), s(o, "label"), s(o, "desc")));
             }
             styles = st;
+            // Most bots share one set of styles: decode each distinct one once.
+            Map<String, Set<String>> known = new java.util.HashMap<>();
+            for (int i = 0; i < list.size(); i++) {
+                list.get(i).styles = known.computeIfAbsent(styleBits.get(i), k -> {
+                    Set<String> out = new HashSet<>();
+                    if (!k.isEmpty()) {
+                        var bits = new java.math.BigInteger(k, 36);
+                        for (int n = 0; n < st.size(); n++) if (bits.testBit(n)) out.add(st.get(n).id());
+                    }
+                    return out;
+                });
+            }
+            list.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+            bots = list;
+            kitIcons = map(root, "kitIcons");
+            bests = map(root, "bests");
+            settings = map(root, "settings");
+            perf = map(root, "perf");
+            if (!perf.isEmpty()) {
+                TICKS.addLast((float) perf("mspt"));
+                while (TICKS.size() > 60) TICKS.removeFirst();
+            }
+            customKits = root.has("customKits") ? new HashSet<>(strings(root.getAsJsonArray("customKits"))) : new HashSet<>();
+            // Your own kits first, then the ranked ones, then the rest; "random" leads and "none" trails.
+            kits.sort(java.util.Comparator.comparingInt((String k) -> k.equals("random") ? 0 : customKits.contains(k) ? 1
+                    : org.altarsmp.pbx.kit.Kits.TIER.contains(k) ? 2 : k.equals("none") ? 4 : 3).thenComparing(k -> k));
             pool = (int) d(root, "pool");
             max = (int) d(root, "max");
             Map<String, Boolean> cfg = new LinkedHashMap<>();

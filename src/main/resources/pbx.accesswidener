@@ -8,3 +8,4 @@ mutable field net/minecraft/world/entity/player/Player gameProfile Lcom/mojang/a
 accessible field net/minecraft/world/entity/LivingEntity jumping Z
 accessible method net/minecraft/server/level/ChunkMap addEntity (Lnet/minecraft/world/entity/Entity;)V
 accessible method net/minecraft/server/level/ChunkMap removeEntity (Lnet/minecraft/world/entity/Entity;)V
+accessible field net/minecraft/world/entity/item/ItemEntity age I

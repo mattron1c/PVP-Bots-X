@@ -1,0 +1,22 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes: {label: PVPBOTSX version, placeholder: V15}
+    validations: {required: true}
+  - type: dropdown
+    id: where
+    attributes: {label: Where does it happen?, options: [Single-player, Fabric server]}
+    validations: {required: true}
+  - type: textarea
+    id: what
+    attributes: {label: What happened, and what did you expect?}
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes: {label: How can it be repeated?, description: "Kit, level, number of bots, commands or buttons used"}
+  - type: textarea
+    id: log
+    attributes: {label: latest.log or crash report, description: "Drag the file in here. Remove anything private first."}

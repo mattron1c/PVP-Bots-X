@@ -23,6 +23,9 @@ public final class PbxClient implements ClientModInitializer {
     public static final KeyMapping TALK = new KeyMapping("key.pbx.talk", InputConstants.KEY_V, CATEGORY);
     public static final KeyMapping HUD = new KeyMapping("key.pbx.hud", InputConstants.KEY_H, CATEGORY);
 
+    /** Again, please: restarts the last drill, or ends the one that is running. */
+    public static final KeyMapping PRACTICE = new KeyMapping("key.pbx.practice", InputConstants.KEY_N, CATEGORY);
+
     public static boolean hudEnabled = true;
     private static int ticks;
     private static int refreshIn = -1;
@@ -33,9 +36,18 @@ public final class PbxClient implements ClientModInitializer {
         KeyMappingHelper.registerKeyMapping(MENU);
         KeyMappingHelper.registerKeyMapping(TALK);
         KeyMappingHelper.registerKeyMapping(HUD);
+        KeyMappingHelper.registerKeyMapping(PRACTICE);
+        Prefs.get();
 
         ClientPlayNetworking.registerGlobalReceiver(PbxNet.Snapshot.TYPE, (payload, ctx) -> ClientState.accept(payload.json()));
         ClientPlayNetworking.registerGlobalReceiver(PbxNet.Open.TYPE, (payload, ctx) -> open(payload.screen(), payload.botId()));
+
+        ClientPlayNetworking.registerGlobalReceiver(PbxNet.Info.TYPE, (payload, ctx) -> info(payload.kind(), payload.text()));
+        ClientPlayNetworking.registerGlobalReceiver(PbxNet.KitItems.TYPE, (payload, ctx) -> KitScreen.received(payload.name(), payload.items()));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, mc) -> {
+            Badges.clear();
+            PracticeHud.clear();
+        });
 
         if (Boolean.getBoolean("pbx.smoke")) {
             try {
@@ -46,21 +58,49 @@ public final class PbxClient implements ClientModInitializer {
         }
         ClientTickEvents.END_CLIENT_TICK.register(PbxClient::tick);
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(PbxMod.ID, "bot_card"), BotHud::render);
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(PbxMod.ID, "practice_card"), PracticeHud::render);
+    }
+
+    private static void info(String kind, String text) {
+        try {
+            switch (kind) {
+                case "badges" -> Badges.accept(text);
+                case "hud" -> PracticeHud.accept(text);
+                case "code" -> {
+                    Minecraft.getInstance().keyboardHandler.setClipboard(text);
+                    say("Kit code copied. Send it to anyone with this mod");
+                }
+                case "toast" -> say(text);
+                default -> {
+                }
+            }
+        } catch (RuntimeException e) {
+            PbxMod.LOG.warn("PBX: could not read a {} message", kind, e);
+        }
+    }
+
+    private static void say(String text) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.gui.screen() instanceof PbxScreen) PbxScreen.toast(text);
+        else if (mc.player != null) mc.player.sendOverlayMessage(Component.literal(text));
+    }
+
+    /** Asks the server for something other than the usual snapshot ("kit:name", "inventory", ...). */
+    static void ask(String what) {
+        if (Minecraft.getInstance().getConnection() != null && serverHasMod()) ClientPlayNetworking.send(new PbxNet.Request(what));
     }
 
     /** Opens the menu on a page by name (BOTS, SPAWN, TEAMS ...). */
     public static void openPage(String page) {
-        PbxScreen.Page p = PbxScreen.Page.valueOf(page);
-        Minecraft.getInstance().gui.setScreen(switch (p) {
-            case TEAMS, MISSIONS, SUB_TEAMS, RELATIONS -> TeamScreen.at(p);
-            default -> ControlCenterScreen.at(p);
-        });
+        Minecraft.getInstance().gui.setScreen(PbxScreen.of(PbxScreen.Page.valueOf(page)));
     }
 
     public static void open(String screen, String botId) {
         Minecraft mc = Minecraft.getInstance();
         if ("dialogue".equals(screen) && botId != null && !botId.isEmpty()) mc.gui.setScreen(new BotDialogueScreen(botId));
         else if ("team".equals(screen)) mc.gui.setScreen(new TeamScreen());
+        else if ("practice".equals(screen)) openPage("PRACTICE");
+        else if ("kits".equals(screen)) openPage("KITS");
         else mc.gui.setScreen(new ControlCenterScreen(botId));
     }
 
@@ -88,11 +128,12 @@ public final class PbxClient implements ClientModInitializer {
 
     private static void tick(Minecraft mc) {
         ticks++;
+        MenuSound.tick(mc, mc.gui.screen() instanceof PbxScreen || mc.gui.screen() instanceof HudEditor);
         if (mc.player == null) return;
         while (MENU.consumeClick()) {
             if (serverHasMod()) {
                 request();
-                mc.gui.setScreen(new ControlCenterScreen(null));
+                mc.gui.setScreen(PbxScreen.of(PbxScreen.last));
             } else {
                 // Vanilla-dialog fallback works on servers without the mod's networking (still needs /pbx).
                 mc.getConnection().sendCommand("pbx menu");
@@ -103,8 +144,13 @@ public final class PbxClient implements ClientModInitializer {
             if (bot != null) command("pbx dialog " + bot.getGameProfile().name());
             else mc.player.sendOverlayMessage(Component.literal("Look at a bot to talk to it."));
         }
+        while (PRACTICE.consumeClick()) {
+            if (PracticeHud.running()) command("pbx practice stop");
+            else if (serverHasMod()) openPage("PRACTICE");
+        }
         while (HUD.consumeClick()) {
-            hudEnabled = !hudEnabled;
+            Prefs.get().hud = !hudEnabled;
+            Prefs.get().save();
             mc.player.sendOverlayMessage(Component.literal("Bot HUD card " + (hudEnabled ? "on" : "off")));
         }
         if (refreshIn > 0 && --refreshIn == 0) request();

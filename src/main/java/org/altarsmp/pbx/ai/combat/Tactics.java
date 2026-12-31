@@ -87,6 +87,8 @@ public final class Tactics {
         lavaAt = null;
         wallWeb = null;
         wallWebTicks = 0;
+        pearlLanding = null;
+        pearlLandingTicks = 0;
     }
 
     /** Someone stood in a web (feet or head) - slowed, can't crit: a free moment to heal or hit. */
@@ -189,6 +191,83 @@ public final class Tactics {
         return true;
     }
 
+    private Vec3 pearlLanding;
+    private int pearlLandingTicks;
+    private int pearlScan;
+
+    /**
+     * They threw a pearl: work out where it comes down and be there when they do - running if it is
+     * close, on our own pearl if it is far. Good players punish the landing before the other has turned round.
+     * @return true while it owns the feet
+     */
+    public boolean pearlCatch(Ctx c) {
+        if (!c.has(Style.PEARL_CATCH) || c.d.combo < 0.55f) return false;
+        if (pearlLandingTicks > 0 && --pearlLandingTicks == 0) pearlLanding = null;
+        if (pearlLanding == null && --pearlScan <= 0) {
+            pearlScan = 4;
+            for (var pearl : org.altarsmp.pbx.ai.Crowd.of(c.level()).pearls()) {
+                if (pearl.getOwner() != c.target) continue;
+                Vec3 at = landingOf(c, pearl);
+                if (at == null || at.distanceTo(c.target.position()) < 5) continue;
+                pearlLanding = at;
+                pearlLandingTicks = 50;
+                if (c.has(Style.PEARL) && at.distanceTo(c.self().position()) > 13 && pearlTo(c, at)) {
+                    c.brain.note("pearled after " + c.target.getName().getString());
+                    return true;
+                }
+                c.brain.note("running to their pearl");
+                break;
+            }
+        }
+        if (pearlLanding == null) return false;
+        // They are there (or close enough to just fight).
+        if (c.dist < 4.5 || c.self().position().distanceTo(pearlLanding) < 2.5) {
+            pearlLanding = null;
+            pearlLandingTicks = 0;
+            return false;
+        }
+        c.nav.moveTo(c.body, pearlLanding, true, false);
+        c.aim.at(c.body, pearlLanding.add(0, 1, 0), c.d);
+        c.body.sprint(true);
+        if (c.self().onGround() && c.self().isSprinting() && c.has(Style.SPRINT_JUMP)) c.body.jump();
+        return true;
+    }
+
+    /** Plays a pearl's flight forward until it hits something. */
+    private static Vec3 landingOf(Ctx c, net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl pearl) {
+        Vec3 at = pearl.position(), v = pearl.getDeltaMovement();
+        for (int i = 0; i < 90; i++) {
+            Vec3 next = at.add(v);
+            if (next.y < c.level().getMinY()) return null;
+            if (Nav.solid(c.level(), BlockPos.containing(next))) return at;
+            at = next;
+            v = v.scale(0.99).add(0, -0.03, 0);
+        }
+        return at;
+    }
+
+    /** Throws our pearl at a spot. */
+    private boolean pearlTo(Ctx c, Vec3 goal) {
+        if (pearlCooldown > 0 || !c.body.has(Gear.PEARL)
+                || c.self().getCooldowns().isOnCooldown(new ItemStack(Items.ENDER_PEARL))) return false;
+        Vec3 eye = c.self().getEyePosition();
+        double dx = goal.x - eye.x, dz = goal.z - eye.z;
+        float pitch = Aim.ballisticPitch(Math.hypot(dx, dz), goal.y - eye.y, 1.5, 0.03);
+        if (Float.isNaN(pitch) || !c.body.equip(Gear.PEARL)) return false;
+        c.body.look((float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0), pitch);
+        c.body.use(InteractionHand.MAIN_HAND);
+        pearlCooldown = c.ticksScaled(60);
+        return true;
+    }
+
+    /** Nothing else gets us to them: throw one whatever the situation. */
+    public boolean desperatePearl(Ctx c) {
+        if (!c.has(Style.PEARL) || c.dist < 7 || c.dist > 50) return false;
+        if (!pearlTo(c, c.target.position())) return false;
+        c.brain.note("no way through - pearling over");
+        return true;
+    }
+
     // --- webs -----------------------------------------------------------------------------------
 
     /**
@@ -221,8 +300,22 @@ public final class Tactics {
         // Stun web: their shield was just disabled - no momentum, no block. Web them now.
         boolean stun = Melee.shieldDisabled(c.target) && c.target instanceof net.minecraft.world.entity.player.Player pl
                 && pl.getCooldowns().getCooldownPercent(new ItemStack(Items.SHIELD), 0f) > 0.75f;
+        boolean running = !stun && c.has(Style.WEB_RUNNERS) && webCooldown == 0 && c.dist > 1.8 && c.target.isSprinting() && runningAway(c);
         if (stun) {
             if (webCooldown >= 60) return false;
+        } else if (running) {
+            // They turned to run: a web in the next block stops them dead.
+            if (webThink > 0 || !c.chance(0.25f + c.d.combo * 0.6f)) {
+                webThink = Math.max(webThink, 8);
+                return false;
+            }
+            Vec3 v = c.target.getKnownMovement();
+            BlockPos next = BlockPos.containing(c.target.position().add(v.x * 3, 0.1, v.z * 3));
+            if (c.level().getBlockState(next).canBeReplaced() && Build.place(c.body, next, Gear.COBWEB)) {
+                webCooldown = c.ticksScaled(100);
+                c.brain.note("webbed them as they ran");
+                return true;
+            }
         } else {
             if (webCooldown > 0 || webThink > 0 || !c.target.onGround()) return false;
             webThink = 20;
@@ -243,6 +336,12 @@ public final class Tactics {
             return true;
         }
         return false;
+    }
+
+    private static boolean runningAway(Ctx c) {
+        Vec3 v = c.target.getKnownMovement(), away = c.target.position().subtract(c.self().position());
+        double len = Math.hypot(away.x, away.z), sp = Math.hypot(v.x, v.z);
+        return sp > 0.12 && len > 0.3 && (v.x * away.x + v.z * away.z) / (len * sp) > 0.7;
     }
 
     /** The web cell we are knocking them into (wall web), or null. */

@@ -66,6 +66,8 @@ public final class Survival {
         }
         float hp = c.hp();
         float max = c.self().getMaxHealth();
+        // Eating takes 1.6 seconds: start while we can still survive what they deal in that time.
+        float coming = fighting ? c.brain.expectedDamage(32) * (0.5f + c.d.combo * 0.5f) : 0;
         // Emergency heal.
         if (c.has(Style.HEAL_POTS) && potCooldown == 0 && hp <= Math.max(6f, c.d.gappleBelow - 2)) {
             if (splash(c, Gear.SPLASH_HEAL)) {
@@ -78,7 +80,8 @@ public final class Survival {
         // never stand in their face eating unless it is an emergency.
         boolean space = fighting && c.target != null && (c.dist > 7 || Tactics.webbed(c.target) || c.brain.webbedIn());
         boolean inFace = fighting && c.target != null && c.dist < 3.2 && !space && hp > 6;
-        if (c.has(Style.GAPPLE) && gappleCooldown == 0 && !inFace && hp <= c.d.gappleBelow + (space ? 4 : 0)
+        float eatBelow = Math.max(c.d.gappleBelow, Math.min(15f, coming + 4.5f)) + (space ? 4 : 0);
+        if (c.has(Style.GAPPLE) && gappleCooldown == 0 && !inFace && hp <= eatBelow
                 && c.self().getAbsorptionAmount() < 2f && eat(c, Gear.GAPPLE)) {
             gappleCooldown = c.ticksScaled(40);
             return true;
@@ -100,7 +103,51 @@ public final class Survival {
             if (placeWater(c, c.self().blockPosition())) return true;
         }
         if (waterPlaced != null && --pickupTimer <= 0) pickUpWater(c);
-        return false;
+        return mend(c, fighting);
+    }
+
+    private int mendCheck;
+    private int mendTicks;
+    private boolean mending;
+
+    /** Mending gear running low: XP bottles at our feet, when nobody is close enough to punish it. */
+    private boolean mend(Ctx c, boolean fighting) {
+        if (!c.has(Style.MENDING) || fighting && c.dist < 9) {
+            mending = false;
+            return false;
+        }
+        if (--mendCheck <= 0) {
+            mendCheck = mending ? 10 : 40;
+            float worst = 1f;
+            for (var slot : ARMOUR) {
+                ItemStack s = c.body.armor(slot);
+                if (!s.isDamageableItem() || Gear.level(c.level(), s, net.minecraft.world.item.enchantment.Enchantments.MENDING) <= 0) continue;
+                worst = Math.min(worst, 1f - s.getDamageValue() / (float) s.getMaxDamage());
+            }
+            mending = worst < (mending ? 0.9f : fighting ? 0.3f : 0.55f) && c.body.has(net.minecraft.world.item.Items.EXPERIENCE_BOTTLE);
+            if (mending && mendTicks == 0) c.brain.note("mending armour");
+        }
+        if (!mending) {
+            mendTicks = 0;
+            return false;
+        }
+        if (++mendTicks % 3 != 0) return true;
+        if (!c.body.equip(net.minecraft.world.item.Items.EXPERIENCE_BOTTLE)) return mending = false;
+        c.body.look(c.body.yaw(), 88f);
+        c.body.use(InteractionHand.MAIN_HAND);
+        return true;
+    }
+
+    private static final net.minecraft.world.entity.EquipmentSlot[] ARMOUR = {
+            net.minecraft.world.entity.EquipmentSlot.HEAD, net.minecraft.world.entity.EquipmentSlot.CHEST,
+            net.minecraft.world.entity.EquipmentSlot.LEGS, net.minecraft.world.entity.EquipmentSlot.FEET};
+
+    /** Chorus fruit: a random hop out of a bad spot. */
+    public boolean chorus(Ctx c) {
+        if (!c.has(Style.CHORUS) || consuming || c.self().getCooldowns().isOnCooldown(new ItemStack(net.minecraft.world.item.Items.CHORUS_FRUIT))) return false;
+        if (!eat(c, s -> s.is(net.minecraft.world.item.Items.CHORUS_FRUIT))) return false;
+        c.brain.note("chorus out");
+        return true;
     }
 
     private int totemHold;

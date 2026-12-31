@@ -1,0 +1,69 @@
+{
+ "music.night": {
+  "sounds": [
+   {
+    "name": "pbx:music/night",
+    "stream": true
+   }
+  ]
+ },
+ "music.neon": {
+  "sounds": [
+   {
+    "name": "pbx:music/neon",
+    "stream": true
+   }
+  ]
+ },
+ "music.daybreak": {
+  "sounds": [
+   {
+    "name": "pbx:music/daybreak",
+    "stream": true
+   }
+  ]
+ },
+ "music.arena": {
+  "sounds": [
+   {
+    "name": "pbx:music/arena",
+    "stream": true
+   }
+  ]
+ },
+ "ui.hover": {
+  "sounds": [
+   "pbx:ui/hover"
+  ]
+ },
+ "ui.click": {
+  "sounds": [
+   "pbx:ui/click"
+  ]
+ },
+ "ui.tab": {
+  "sounds": [
+   "pbx:ui/tab"
+  ]
+ },
+ "ui.on": {
+  "sounds": [
+   "pbx:ui/on"
+  ]
+ },
+ "ui.off": {
+  "sounds": [
+   "pbx:ui/off"
+  ]
+ },
+ "ui.open": {
+  "sounds": [
+   "pbx:ui/open"
+  ]
+ },
+ "ui.close": {
+  "sounds": [
+   "pbx:ui/close"
+  ]
+ }
+}

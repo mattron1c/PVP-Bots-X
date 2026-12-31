@@ -5,6 +5,11 @@
   "name": "PVPBOTSX",
   "description": "Real-player PvP bots for Fabric: mace, sword, axe, spear, crystal, anchor, pot, bow, trident and elytra combat AI; random real-player skins; squads, teams, orders and kits; a textured control center and bot dialogue menus.",
   "authors": ["altarsmp"],
+  "contact": {
+    "homepage": "https://github.com/mattron1c/PVP-Bots-X",
+    "sources": "https://github.com/mattron1c/PVP-Bots-X",
+    "issues": "https://github.com/mattron1c/PVP-Bots-X/issues"
+  },
   "license": "GPL-3.0-only",
   "icon": "assets/pbx/icon.png",
   "environment": "*",

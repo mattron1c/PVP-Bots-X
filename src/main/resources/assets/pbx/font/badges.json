@@ -1,0 +1,55 @@
+{
+ "providers": [
+  {
+   "type": "bitmap",
+   "file": "pbx:font/lunar.png",
+   "ascent": 8,
+   "height": 9,
+   "chars": [
+    "\ue001"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "pbx:font/dawn.png",
+   "ascent": 8,
+   "height": 9,
+   "chars": [
+    "\ue003"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "pbx:font/oneclient.png",
+   "ascent": 8,
+   "height": 9,
+   "chars": [
+    "\ue004"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "pbx:font/norisk.png",
+   "ascent": 8,
+   "height": 9,
+   "chars": [
+    "\ue005"
+   ]
+  },
+  {
+   "type": "bitmap",
+   "file": "pbx:font/essential.png",
+   "ascent": 6,
+   "height": 7,
+   "chars": [
+    "\ue002"
+   ]
+  },
+  {
+   "type": "space",
+   "advances": {
+    "\ue000": 1
+   }
+  }
+ ]
+}

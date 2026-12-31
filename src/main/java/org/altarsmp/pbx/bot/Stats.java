@@ -14,4 +14,6 @@ public final class Stats {
     public float bestSmash;
     public int killStreak;
     public int bestStreak;
+    /** Most hits in a row without being hit back. */
+    public int bestCombo;
 }
