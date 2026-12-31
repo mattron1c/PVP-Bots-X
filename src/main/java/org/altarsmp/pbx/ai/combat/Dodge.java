@@ -64,8 +64,8 @@ public final class Dodge {
         Vec3 me = self.position().add(0, 1, 0);
         Projectile threat = null;
         int eta = 99;
-        for (Projectile pr : c.level().getEntitiesOfClass(Projectile.class, self.getBoundingBox().inflate(14, 6, 14),
-                e -> e instanceof AbstractArrow && e.isAlive())) {
+        for (Projectile pr : org.altarsmp.pbx.ai.Crowd.of(c.level()).arrows()) {
+            if (!pr.isAlive() || pr.distanceToSqr(self) > 20 * 20) continue;
             Vec3 v = pr.getDeltaMovement();
             double sp2 = v.lengthSqr();
             if (sp2 < 0.25) continue;                        // stuck in the ground or spent

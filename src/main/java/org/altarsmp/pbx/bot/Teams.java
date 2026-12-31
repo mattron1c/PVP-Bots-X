@@ -1,6 +1,5 @@
 package org.altarsmp.pbx.bot;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.LevelResource;
@@ -111,15 +110,23 @@ public final class Teams {
         return n;
     }
 
-    public PlayerTeam ensure(String name, ChatFormatting colour) {
+    private static final net.minecraft.world.scores.TeamColor[] AUTO = {
+            net.minecraft.world.scores.TeamColor.RED, net.minecraft.world.scores.TeamColor.BLUE, net.minecraft.world.scores.TeamColor.GREEN,
+            net.minecraft.world.scores.TeamColor.YELLOW, net.minecraft.world.scores.TeamColor.AQUA, net.minecraft.world.scores.TeamColor.LIGHT_PURPLE,
+            net.minecraft.world.scores.TeamColor.GOLD};
+
+    public PlayerTeam ensure(String name, net.minecraft.world.scores.TeamColor colour) {
         Scoreboard sb = server.getScoreboard();
         PlayerTeam team = sb.getPlayerTeam(name);
         if (team == null) {
             team = sb.addPlayerTeam(name);
             team.setDisplayName(Component.literal(name));
             team.setAllowFriendlyFire(false);
+            // A new team always gets a colour: the one it's named after, or a steady pick from its name.
+            if (colour == null) colour = net.minecraft.world.scores.TeamColor.byName(name.toLowerCase(java.util.Locale.ROOT));
+            if (colour == null) colour = AUTO[Math.floorMod(name.hashCode(), AUTO.length)];
         }
-        if (colour != null) team.setColor(colour);
+        if (colour != null) team.setColor(java.util.Optional.of(colour));
         return team;
     }
 

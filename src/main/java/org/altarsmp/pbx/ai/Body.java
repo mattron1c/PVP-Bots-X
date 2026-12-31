@@ -98,8 +98,41 @@ public final class Body {
         return v > 0.38f ? 1f : v < -0.38f ? -1f : 0f;
     }
 
+    private boolean trusted;
+
+    /** This tick's step was already checked (or is a planned drop or jump): skip the edge guard. */
+    public void trustStep() { trusted = true; }
+
+    /**
+     * Last check before the feet move. Strafing, kiting and backing off are steered by the enemy's
+     * position, not the ground - so if the step leads off a cliff or into lava, slide along the edge
+     * instead, or stand still if there is nowhere to slide. Crouching already holds the edge.
+     */
+    private void guardEdge() {
+        if (trusted || sneak || (forward == 0 && strafe == 0) || !p.onGround() || p.isOnFire() || p.isPassenger()) return;
+        double yaw = Math.toRadians(p.getYRot()), sin = Math.sin(yaw), cos = Math.cos(yaw);
+        double wx = -sin * forward + cos * strafe, wz = cos * forward + sin * strafe;
+        var level = (net.minecraft.server.level.ServerLevel) p.level();
+        Vec3 pos = p.position();
+        if (!Nav.deadly(level, pos, wx, wz)) return;
+        for (int s = -1; s <= 1; s += 2) {
+            double c = 0.5, n = 0.8660254 * s;                  // 60 degrees either way
+            double x = wx * c - wz * n, z = wx * n + wz * c;
+            if (!Nav.deadly(level, pos, x, z)) {
+                moveToward(x, z, 1f);
+                sprint = false;
+                return;
+            }
+        }
+        forward = strafe = 0;
+        sprint = false;
+        jump = false;
+    }
+
     /** Pushes the intent onto the entity. Runs every tick before physics. */
     public void apply() {
+        guardEdge();
+        trusted = false;
         if (keyboard) {
             float f = key(forward), s = key(strafe);
             if (f != 0 && s != 0) {
@@ -231,7 +264,7 @@ public final class Body {
 
     public void interact(Entity entity, InteractionHand hand) {
         try {
-            p.interactOn(entity, hand);
+            p.interactOn(entity, hand, entity.getBoundingBox().getCenter().subtract(entity.position()));
         } catch (Throwable ignored) {
         }
     }

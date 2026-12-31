@@ -1,7 +1,7 @@
 package org.altarsmp.pbx.client;
 
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.Component;
@@ -81,12 +81,7 @@ public final class BotDialogueScreen extends PbxScreen {
 
     @Override
     protected void init() {
-        String v = skinBox == null ? "" : skinBox.getValue();
-        skinBox = addRenderableWidget(new EditBox(font, 0, 0, 160, 16, Component.literal("Skin")));
-        skinBox.setMaxLength(40);
-        skinBox.setHint(Component.literal("player name or UUID").withStyle(ChatFormatting.DARK_GRAY));
-        skinBox.setValue(v);
-        skinBox.setVisible(false);
+        skinBox = box(skinBox, 40, "player name or UUID");
         PbxClient.request();
     }
 
@@ -105,7 +100,7 @@ public final class BotDialogueScreen extends PbxScreen {
                 o.add(new Option("Change your look...", () -> { page = Page.SKIN; say("New skin? Give me a name or UUID, or I'll pick someone random."); }));
                 o.add(new Option("Show me your record.", () -> { page = Page.STATS; say(stats(b)); }));
                 o.add(new Option("Stand down.", () -> act("pbx order " + n + " none", "Taking a break.")));
-                o.add(new Option("[Open Control Center]", () -> minecraft.setScreen(new ControlCenterScreen(botId))));
+                o.add(new Option("[Open Control Center]", () -> minecraft.gui.setScreen(new ControlCenterScreen(botId))));
                 o.add(new Option("Goodbye.", this::onClose));
             }
             case KIT -> {
@@ -155,17 +150,24 @@ public final class BotDialogueScreen extends PbxScreen {
                 b.bestSmash, b.damage, b.kit, b.range);
     }
 
+    /** Cinematic: the world stays clear, only the bottom fades to dark behind the words. */
     @Override
-    protected void draw(GuiGraphics g, int mx, int my, float pt) {
-        renderTransparentBackground(g);
+    public void extractBackground(GuiGraphicsExtractor g, int mx, int my, float pt) {
+        g.fillGradient(0, height / 2, width, height, 0x00080A10, 0xD0080A10);
+    }
+
+    @Override
+    protected void draw(GuiGraphicsExtractor g, int mx, int my, float pt) {
         BotView b = bot();
-        int bw = Math.min(440, width - 16), bh = 104;
+        // Long lists (kits) get a third column, and the box grows to fit its rows.
+        int count = b == null ? 0 : options(b).size(), cols = count > 12 ? 3 : 2;
+        int rows = (count + cols - 1) / cols;
+        int bw = Math.min(440, width - 16), bh = Math.max(104, 52 + rows * 11 + (page == Page.SKIN ? 20 : 0));
         int bx = (width - bw) / 2, by = height - bh - 8;
         if (b == null) {
             sprite(g, "dialogue", bx, by, bw, bh);
             centered(g, "That bot is gone.", width / 2, by + 20, MUTED);
             button(g, width / 2 - 40, by + 50, 80, 18, "Close", this::onClose);
-            skinBox.setVisible(false);
             return;
         }
         // Portrait standing on top of the box.
@@ -174,7 +176,7 @@ public final class BotDialogueScreen extends PbxScreen {
         Player e = minecraft.level == null || b.uuid == null ? null : minecraft.level.getPlayerByUUID(b.uuid);
         sprite(g, "portrait", px, py, pw, ph);
         if (e != null) {
-            InventoryScreen.renderEntityInInventoryFollowsMouse(g, px + 4, py + 4, px + pw - 4, py + ph - 4, 52, 0.0625f, mx, my, e);
+            InventoryScreen.extractEntityInInventoryFollowsMouse(g, px + 4, py + 4, px + pw - 4, py + ph - 4, 62, 0.0625f, mx, my, e);
         } else {
             centered(g, "?", px + pw / 2, py + ph / 2, MUTED);
         }
@@ -184,34 +186,31 @@ public final class BotDialogueScreen extends PbxScreen {
         sprite(g, "nameplate", nx, by - 9, font.width(b.name) + 16, 14);
         label(g, b.name, nx + 8, by - 6, 0xFFFFFFFF);
         String tag = ClientState.pretty(b.mode) + " • " + ClientState.pretty(b.difficulty) + " • " + b.kit;
-        label(g, tag, nx + font.width(b.name) + 22, by - 6, GOLD);
+        label(g, fit(tag, bx + bw - nx - 106), nx + 98, by + 7, GOLD);
         if (b.alive && b.max > 0) bar(g, nx, by + 8, 90, 6, b.hp / b.max, "bar_hp");
 
         // Typewriter speech.
         int chars = (int) Math.min(speech.length(), (System.currentTimeMillis() - speechStart) / 18);
         int textX = px + pw + 8, textW = bx + bw - textX - 10;
-        int ty = wrapped(g, "“" + speech.substring(0, chars) + (chars < speech.length() ? "_" : "”"), textX, by + 18, textW, TEXT);
+        int ty = wrapped(g, "“" + speech.substring(0, chars) + (chars < speech.length() ? "_" : "”"), textX, by + 20, textW, TEXT);
 
-        // Options in two columns.
+        // Options in columns.
         List<Option> opts = options(b);
         boolean showBox = page == Page.SKIN;
-        skinBox.setVisible(showBox);
-        skinBox.active = showBox;
         int oy = Math.max(ty + 4, by + 40);
         if (showBox) {
-            skinBox.setPosition(textX, oy);
-            skinBox.setWidth(Math.min(160, textW));
+            place(g, skinBox, textX, oy, Math.min(160, textW));
             oy += 20;
         }
-        int colW = (textW - 4) / 2;
-        int rows = (opts.size() + 1) / 2;
-        int rowH = Math.max(11, Math.min(14, (by + bh - 6 - oy) / Math.max(1, rows)));
+        int colW = (textW - 4 * (cols - 1)) / cols;
+        int rowH = Math.max(11, Math.min(14, (by + bh - 8 - oy) / Math.max(1, rows)));
         for (int i = 0; i < opts.size(); i++) {
             Option op = opts.get(i);
-            int ox = textX + (i % 2) * (colW + 4), oyy = oy + (i / 2) * rowH;
+            int ox = textX + (i % cols) * (colW + 4), oyy = oy + (i / cols) * rowH;
             boolean hov = hovered(ox, oyy, colW, rowH - 1);
+            if (hov) sprite(g, "row_hover", ox - 2, oyy - 1, colW + 2, rowH);
             String text = (hov ? "▶ " : "  ") + (i + 1 <= 9 ? (i + 1) + ". " : "") + op.text();
-            g.drawString(font, fit(text, colW), ox, oyy + 1, hov ? GOLD : 0xFFC9C3B2, true);
+            g.text(font, fit(text, colW), ox, oyy + 1, hov ? GOLD : TEXT, true);
             region(ox, oyy, colW, rowH - 1, op.action());
         }
     }

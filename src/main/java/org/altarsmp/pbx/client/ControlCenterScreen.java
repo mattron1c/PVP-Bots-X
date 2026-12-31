@@ -1,7 +1,7 @@
 package org.altarsmp.pbx.client;
 
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.Component;
@@ -30,8 +30,7 @@ public final class ControlCenterScreen extends PbxScreen {
     private static final String[] COLOURS = {"red", "blue", "green", "yellow", "aqua", "light_purple", "gold", "white", "dark_red", "dark_blue"};
 
     private int scroll;
-    private int x0, y0, w, h;
-    private EditBox nameBox, skinBox, teamBox;
+    private EditBox nameBox, skinBox, teamBox, searchBox;
     private String confirm = "";
     private long confirmAt;
 
@@ -45,71 +44,41 @@ public final class ControlCenterScreen extends PbxScreen {
 
     @Override
     protected void init() {
-        w = Math.min(460, width - 12);
-        h = Math.min(270, height - 12);
-        x0 = (width - w) / 2;
-        y0 = (height - h) / 2;
-        String n = nameBox == null ? "" : nameBox.getValue();
-        String s = skinBox == null ? "" : skinBox.getValue();
-        String t = teamBox == null ? "" : teamBox.getValue();
-        nameBox = addRenderableWidget(new EditBox(font, 0, 0, 120, 16, Component.literal("Name")));
-        nameBox.setMaxLength(16);
-        nameBox.setHint(Component.literal("blank = random").withStyle(ChatFormatting.DARK_GRAY));
-        nameBox.setValue(n);
-        skinBox = addRenderableWidget(new EditBox(font, 0, 0, 180, 16, Component.literal("Skin")));
-        skinBox.setMaxLength(40);
-        skinBox.setHint(Component.literal("player name or UUID").withStyle(ChatFormatting.DARK_GRAY));
-        skinBox.setValue(s);
-        teamBox = addRenderableWidget(new EditBox(font, 0, 0, 90, 16, Component.literal("Team")));
-        teamBox.setMaxLength(16);
-        teamBox.setHint(Component.literal("team name").withStyle(ChatFormatting.DARK_GRAY));
-        teamBox.setValue(t);
+        layout();
+        nameBox = box(nameBox, 16, "blank = random");
+        skinBox = box(skinBox, 40, "player name or UUID");
+        teamBox = box(teamBox, 16, "team name");
+        searchBox = box(searchBox, 24, "search...");
         PbxClient.request();
     }
 
-    private void place(EditBox box, boolean visible, int x, int y, int width) {
-        box.setVisible(visible);
-        box.active = visible;
-        if (!visible) {
-            if (box.isFocused()) box.setFocused(false);
-            if (getFocused() == box) setFocused(null);
-            return;
-        }
-        shown.add(box);
-        box.setPosition(x, y);
-        box.setWidth(width);
+    /** The menu opened on one of this screen's pages. */
+    static ControlCenterScreen at(Page page) {
+        tab = Tab.valueOf(page.name());
+        return new ControlCenterScreen(null);
     }
 
     @Override
-    protected void draw(GuiGraphics g, int mx, int my, float pt) {
-        renderTransparentBackground(g);
-        sprite(g, "panel", x0, y0, w, h);
-        sprite(g, "crest", x0 + 8, y0 + 6, 22, 22);
-        label(g, "PVPBOTSX", x0 + 34, y0 + 8, GOLD);
-        label(g, "Control Center", x0 + 34 + font.width("PVPBOTSX "), y0 + 8, TEXT);
-        String info = ClientState.received
-                ? ClientState.bots.size() + "/" + ClientState.max + " bots • " + ClientState.pool + " random skins ready"
-                : "Waiting for server... (needs PVPBOTSX on the server and op)";
-        label(g, info, x0 + 34, y0 + 18, MUTED);
-        button(g, x0 + w - 22, y0 + 7, 14, 14, "x", false, true, this::onClose);
-        button(g, x0 + w - 92, y0 + 7, 66, 14, "Team menu", () -> minecraft.setScreen(new TeamScreen()));
-
-        int tx = x0 + 8;
+    protected void go(Page page) {
         for (Tab t : Tab.values()) {
-            String name = ClientState.pretty(t.name());
-            int tw = font.width(name) + 22;
-            boolean act = t == tab;
-            sprite(g, act ? "tab_active" : "tab", tx, y0 + 32, tw, 18);
-            g.drawString(font, name, tx + 11, y0 + 37, act ? GOLD : hovered(tx, y0 + 32, tw, 18) ? TEXT : MUTED, true);
-            final Tab target = t;
-            region(tx, y0 + 32, tw, 18, () -> { tab = target; scroll = 0; });
-            tx += tw + 2;
+            if (!t.name().equals(page.name())) continue;
+            tab = t;
+            scroll = 0;
+            return;
         }
-        int cx = x0 + 8, cy = y0 + 52, cw = w - 16, ch = h - 60;
-        sprite(g, "panel_inner", cx, cy, cw, ch);
+        super.go(page);
+    }
 
-        shown.clear();
-        if (tab == Tab.SPAWN) place(nameBox, true, cx + 52, cy + 8, 120);
+    @Override
+    protected void draw(GuiGraphicsExtractor g, int mx, int my, float pt) {
+        int alive = 0, fighting = 0;
+        for (BotView b : ClientState.bots) {
+            if (b.alive) alive++;
+            if (!b.target.isEmpty()) fighting++;
+        }
+        frame(g, Page.valueOf(tab.name()), ClientState.bots.size() + " of " + ClientState.max + " bots  •  " + alive + " alive  •  "
+                + fighting + " fighting  •  " + ClientState.pool + " skins ready");
+        if (tab == Tab.SPAWN) place(g, nameBox, cx + 52, cy + 8, 120);
 
         switch (tab) {
             case BOTS -> bots(g, cx, cy, cw, ch);
@@ -117,50 +86,45 @@ public final class ControlCenterScreen extends PbxScreen {
             case SQUAD -> squad(g, cx, cy, cw, ch);
             case SETTINGS -> settings(g, cx, cy, cw, ch);
         }
-        // Boxes not placed this frame are hidden (never hide-then-show: that drops keyboard focus).
-        for (EditBox box : new EditBox[]{nameBox, teamBox, skinBox}) if (!shown.contains(box)) place(box, false, 0, 0, 0);
     }
-
-    private final java.util.Set<EditBox> shown = new java.util.HashSet<>();
 
     // ---------------------------------------------------------------- Bots tab
 
-    private void bots(GuiGraphics g, int cx, int cy, int cw, int ch) {
-        int lw = 124;
-        List<BotView> list = ClientState.bots;
-        int rowH = 22, visible = (ch - 8) / rowH;
+    private void bots(GuiGraphicsExtractor g, int cx, int cy, int cw, int ch) {
+        int lw = cw > 440 ? 140 : 124;
+        place(g, searchBox, cx + 4, cy + 4, lw - 8);
+        String find = searchBox.getValue().trim().toLowerCase(Locale.ROOT);
+        List<BotView> list = find.isEmpty() ? ClientState.bots : ClientState.bots.stream().filter(b ->
+                b.name.toLowerCase(Locale.ROOT).contains(find) || b.team.toLowerCase(Locale.ROOT).contains(find)
+                        || b.kit.toLowerCase(Locale.ROOT).contains(find)).toList();
+        int top = cy + 23, rowH = 24, visible = (cy + ch - 4 - top) / rowH;
         scroll = Math.max(0, Math.min(scroll, Math.max(0, list.size() - visible)));
-        g.enableScissor(cx + 2, cy + 2, cx + lw, cy + ch - 2);
-        for (int i = 0; i < visible + 1 && i + scroll < list.size(); i++) {
+        g.enableScissor(cx + 2, top, cx + lw, cy + ch - 2);
+        for (int i = 0; i < visible && i + scroll < list.size(); i++) {
             BotView b = list.get(i + scroll);
-            int ry = cy + 4 + i * rowH;
+            int ry = top + i * rowH;
             boolean sel = b.id.equals(selected);
-            boolean hov = hovered(cx + 4, ry, lw - 6, rowH - 2);
-            if (sel) sprite(g, "button_active", cx + 4, ry, lw - 6, rowH - 2);
-            else if (hov) sprite(g, "button_hover", cx + 4, ry, lw - 6, rowH - 2);
-            sprite(g, !b.alive ? "pip_dead" : b.target.isEmpty() ? "pip_alive" : "pip_busy", cx + 8, ry + 4, 7, 7);
-            g.drawString(font, fit(b.name, lw - 30), cx + 18, ry + 3, sel ? 0xFFFFFFFF : TEXT, true);
-            g.drawString(font, fit(b.kit + " • " + b.difficulty.toLowerCase(Locale.ROOT), lw - 30), cx + 18, ry + 11, MUTED, false);
+            if (sel) sprite(g, "row_active", cx + 4, ry, lw - 10, rowH - 2);
+            else if (hovered(cx + 4, ry, lw - 10, rowH - 2)) sprite(g, "row_hover", cx + 4, ry, lw - 10, rowH - 2);
+            sprite(g, !b.alive ? "pip_dead" : b.target.isEmpty() ? "pip_alive" : "pip_busy", cx + 9, ry + 4, 7, 7);
+            g.text(font, fit(b.name, lw - 34), cx + 20, ry + 3, sel ? 0xFFFFFFFF : b.alive ? TEXT : MUTED, true);
+            g.text(font, fit(b.kit + " • " + (b.team.isEmpty() ? b.difficulty.toLowerCase(Locale.ROOT) : b.team), lw - 34), cx + 20, ry + 12, MUTED, false);
             if (b.alive && b.max > 0) {
-                int fw = (int) ((lw - 34) * Math.min(1, b.hp / b.max));
-                g.fill(cx + 18, ry + 19, cx + 18 + fw, ry + 20, 0xFFE0434F);
+                int full = lw - 38, fw = (int) (full * Math.min(1, b.hp / b.max));
+                g.fill(cx + 20, ry + 20, cx + 20 + full, ry + 21, 0x50000000);
+                g.fill(cx + 20, ry + 20, cx + 20 + fw, ry + 21, b.hp > b.max * 0.6 ? 0xFF6FDB6A : b.hp > b.max * 0.3 ? 0xFFF2C45A : 0xFFFF5A66);
             }
             final String id = b.id;
-            region(cx + 4, ry, lw - 6, rowH - 2, () -> selected = id);
+            region(cx + 4, ry, lw - 10, rowH - 2, () -> selected = id);
         }
         g.disableScissor();
         if (list.isEmpty()) {
-            wrapped(g, "No bots yet. Head to the Spawn tab, or use a Bot Summoner.", cx + 8, cy + 10, lw - 14, MUTED);
+            wrapped(g, find.isEmpty() ? "No bots yet. Head to Spawn, or use a Bot Summoner." : "No bot, team or kit matches.", cx + 8, top + 6, lw - 14, MUTED);
         }
-        if (list.size() > visible) {
-            int track = ch - 8;
-            int thumb = Math.max(12, track * visible / list.size());
-            int ty = cy + 4 + (track - thumb) * scroll / Math.max(1, list.size() - visible);
-            g.fill(cx + lw - 2, cy + 4, cx + lw, cy + 4 + track, 0x40000000);
-            g.fill(cx + lw - 2, ty, cx + lw, ty + thumb, 0xFFC9A04E);
-        }
+        scrollbar(g, cx + lw - 4, top, visible * rowH - 2, list.size(), visible, scroll);
 
         int dx = cx + lw + 6, dy = cy + 4, dw = cw - lw - 10;
+        if (ClientState.byId(selected) == null && !list.isEmpty()) selected = list.get(0).id;
         BotView b = ClientState.byId(selected);
         if (b == null) {
             centered(g, "Select a bot", dx + dw / 2, cy + ch / 2 - 10, MUTED);
@@ -189,12 +153,12 @@ public final class ControlCenterScreen extends PbxScreen {
         return minecraft.level.getPlayerByUUID(b.uuid);
     }
 
-    private void overview(GuiGraphics g, BotView b, int dx, int dy, int dw) {
+    private void overview(GuiGraphicsExtractor g, BotView b, int dx, int dy, int dw) {
         int pw = 56, ph = 78;
         sprite(g, "portrait", dx, dy, pw, ph);
         Player e = entity(b);
         if (e != null) {
-            InventoryScreen.renderEntityInInventoryFollowsMouse(g, dx + 3, dy + 3, dx + pw - 3, dy + ph - 3, 30, 0.0625f, mouseX, mouseY, e);
+            InventoryScreen.extractEntityInInventoryFollowsMouse(g, dx + 3, dy + 3, dx + pw - 3, dy + ph - 3, 36, 0.0625f, mouseX, mouseY, e);
         } else {
             centered(g, b.alive ? "far away" : "dead", dx + pw / 2, dy + ph / 2 - 4, MUTED);
         }
@@ -242,7 +206,7 @@ public final class ControlCenterScreen extends PbxScreen {
         button(g, dx, y, hw, 16, "Respawn now", () -> cmd("pbx respawn-now " + n));
         button(g, dx + hw + 2, y, hw, 16, "Guard here", () -> cmd("pbx guard " + n));
         boolean armed = confirm.equals("despawn:" + n) && System.currentTimeMillis() - confirmAt < 3000;
-        button(g, dx + 2 * (hw + 2), y, hw, 16, armed ? "Click again!" : "Despawn", armed, true, () -> {
+        danger(g, dx + 2 * (hw + 2), y, hw, 16, armed ? "Click again!" : "Despawn", armed, () -> {
             if (armed) {
                 cmd("pbx despawn " + n);
                 selected = null;
@@ -254,7 +218,7 @@ public final class ControlCenterScreen extends PbxScreen {
         });
     }
 
-    private void styles(GuiGraphics g, BotView b, int dx, int dy, int dw) {
+    private void styles(GuiGraphicsExtractor g, BotView b, int dx, int dy, int dw) {
         List<ClientState.StyleInfo> list = ClientState.styles;
         int cols = list.size() > 42 ? 4 : 3, colW = dw / cols;
         for (int i = 0; i < list.size(); i++) {
@@ -268,15 +232,15 @@ public final class ControlCenterScreen extends PbxScreen {
         label(g, "Changes apply instantly. Right-click a bot with the Baton to talk.", dx, y, MUTED);
     }
 
-    private void skin(GuiGraphics g, BotView b, int dx, int dy, int dw) {
+    private void skin(GuiGraphicsExtractor g, BotView b, int dx, int dy, int dw) {
         Player e = entity(b);
         sprite(g, "portrait", dx, dy, 70, 96);
-        if (e != null) InventoryScreen.renderEntityInInventoryFollowsMouse(g, dx + 3, dy + 3, dx + 67, dy + 93, 38, 0.0625f, mouseX, mouseY, e);
+        if (e != null) InventoryScreen.extractEntityInInventoryFollowsMouse(g, dx + 3, dy + 3, dx + 67, dy + 93, 46, 0.0625f, mouseX, mouseY, e);
         int px = dx + 78, tw = dw - 78;
         label(g, "Current skin", px, dy, MUTED);
         label(g, fit(b.skin, tw), px, dy + 10, GOLD);
         label(g, "Copy any Minecraft player's skin:", px, dy + 26, TEXT);
-        place(skinBox, true, px, dy + 38, Math.min(180, tw));
+        place(g, skinBox, px, dy + 38, Math.min(180, tw));
         int bw = (tw - 4) / 3;
         String v = skinBox.getValue().trim();
         boolean has = !v.isEmpty();
@@ -311,23 +275,23 @@ public final class ControlCenterScreen extends PbxScreen {
 
     // ---------------------------------------------------------------- Spawn tab
 
-    private void spawn(GuiGraphics g, int cx, int cy, int cw, int ch) {
+    private void spawn(GuiGraphicsExtractor g, int cx, int cy, int cw, int ch) {
         int x = cx + 8, y = cy + 8;
         label(g, "Name", x, y + 4, TEXT);
         label(g, "Team", x + 184, y + 4, TEXT);
-        place(teamBox, true, x + 214, y, 90);
+        place(g, teamBox, x + 214, y, 90);
         y += 22;
-        label(g, "Kit", x, y, GOLD);
-        y += 11;
+        section(g, "Kit", x, y, cw - 16);
+        y += 12;
         List<String> kits = ClientState.kits;
         int cols = 6, kw = (cw - 16 - (cols - 1) * 2) / cols;
         for (int i = 0; i < kits.size(); i++) {
             String k = kits.get(i);
-            button(g, x + (i % cols) * (kw + 2), y + (i / cols) * 18, kw, 16, k, k.equals(spawnKit), true, () -> spawnKit = k);
+            kitButton(g, x + (i % cols) * (kw + 2), y + (i / cols) * 20, kw, 18, k, k.equals(spawnKit), () -> spawnKit = k);
         }
-        y += ((kits.size() + cols - 1) / cols) * 18 + 4;
-        label(g, "Difficulty", x, y, GOLD);
-        y += 11;
+        y += ((kits.size() + cols - 1) / cols) * 20 + 3;
+        section(g, "Difficulty", x, y, cw - 16);
+        y += 12;
         List<String> diffs = ClientState.difficulties;
         int dw = (cw - 16 - Math.max(0, diffs.size() - 1) * 2) / Math.max(1, diffs.size());
         for (int i = 0; i < diffs.size(); i++) {
@@ -336,14 +300,15 @@ public final class ControlCenterScreen extends PbxScreen {
         }
         y += 22;
         label(g, "Count", x, y + 4, TEXT);
-        button(g, x + 36, y, 16, 16, "-", () -> spawnCount = Math.max(1, spawnCount - (net.minecraft.client.Minecraft.getInstance().hasShiftDown() ? 5 : 1)));
+        button(g, x + 36, y, 16, 16, "-", () -> spawnCount = Math.max(1, spawnCount - (net.minecraft.client.Minecraft.getInstance().hasShiftDown() ? 10 : 1)));
         centered(g, String.valueOf(spawnCount), x + 66, y + 4, GOLD);
-        button(g, x + 80, y, 16, 16, "+", () -> spawnCount = Math.min(100, spawnCount + (net.minecraft.client.Minecraft.getInstance().hasShiftDown() ? 5 : 1)));
+        button(g, x + 80, y, 16, 16, "+", () -> spawnCount = Math.min(500, spawnCount + (net.minecraft.client.Minecraft.getInstance().hasShiftDown() ? 10 : 1)));
         label(g, "Spread", x + 110, y + 4, TEXT);
         button(g, x + 148, y, 16, 16, "-", () -> spawnRadius = Math.max(1, spawnRadius - 2));
         centered(g, String.valueOf(spawnRadius), x + 178, y + 4, GOLD);
         button(g, x + 192, y, 16, 16, "+", () -> spawnRadius = Math.min(64, spawnRadius + 2));
-        label(g, spawnCount > 1 ? "(mass spawn uses random names & skins)" : "", x + 216, y + 4, MUTED);
+        tip(x + 36, y, 60, 16, "Hold Shift for steps of 10");
+        if (spawnCount > 1) label(g, fit("Random names and skins", cw - 232), x + 216, y + 4, MUTED);
         y += 24;
         String name = nameBox.getValue().trim();
         String team = teamBox.getValue().trim();
@@ -352,8 +317,10 @@ public final class ControlCenterScreen extends PbxScreen {
                 cmd("pbx mass " + spawnCount + " " + spawnKit + " " + spawnRadius + (team.isEmpty() ? "" : " " + team));
             } else {
                 String n = name.isEmpty() ? "random" : name;
-                cmd("pbx spawn " + n + " " + spawnKit + " " + spawnDiff);
+                // A random name isn't known here, so a random bot for a team goes through the mass command.
+                if (!name.isEmpty() || team.isEmpty()) cmd("pbx spawn " + n + " " + spawnKit + " " + spawnDiff);
                 if (!team.isEmpty() && !name.isEmpty()) cmd("pbx team join " + name + " " + team + " " + COLOURS[colour]);
+                else if (!team.isEmpty()) cmd("pbx mass 1 " + spawnKit + " 2 " + team);
             }
         });
         button(g, x + 156, y, 110, 20, "Commander's Baton", () -> cmd("pbx baton"));
@@ -365,7 +332,7 @@ public final class ControlCenterScreen extends PbxScreen {
 
     // ---------------------------------------------------------------- Squad tab
 
-    private void squad(GuiGraphics g, int cx, int cy, int cw, int ch) {
+    private void squad(GuiGraphicsExtractor g, int cx, int cy, int cw, int ch) {
         int x = cx + 8, y = cy + 8;
         label(g, "Applies to", x, y + 4, TEXT);
         List<String> sels = new ArrayList<>(List.of("all", "near", "look", "r.16", "r.48"));
@@ -411,7 +378,7 @@ public final class ControlCenterScreen extends PbxScreen {
         }
         y += ((kits.size() + cols - 1) / cols) * 18 + 4;
         label(g, "Team", x, y + 4, GOLD);
-        place(teamBox, true, x + 50, y, 90);
+        place(g, teamBox, x + 50, y, 90);
         cycler(g, x + 144, y, 96, 16, COLOURS[colour], () -> colour = (colour + 1) % COLOURS.length,
                 () -> colour = Math.floorMod(colour - 1, COLOURS.length));
         String team = teamBox.getValue().trim();
@@ -419,7 +386,7 @@ public final class ControlCenterScreen extends PbxScreen {
         button(g, x + 296, y, 50, 16, "Leave", () -> cmd("pbx team leave " + s));
         y += 22;
         boolean armed = confirm.equals("clear") && System.currentTimeMillis() - confirmAt < 3000;
-        button(g, x, y, 140, 16, armed ? "Click again to confirm" : "Despawn ALL bots", armed, true, () -> {
+        danger(g, x, y, 140, 16, armed ? "Click again to confirm" : "Despawn ALL bots", armed, () -> {
             if (armed) {
                 cmd("pbx clear");
                 confirm = "";
@@ -443,21 +410,26 @@ public final class ControlCenterScreen extends PbxScreen {
             {"randomSkins", "Random real skins", "New random bots get a random real player's skin"},
             {"chatter", "Bot chatter", "Bots talk in chat on kills and deaths"},
             {"dropsOnDeath", "Bots drop loot", "Bots drop their inventory on death"},
+            {"botsRoam", "Bots roam around", "With nothing to do, bots stroll about, chop wood and mine a little"},
+            {"botsTeamwork", "Squad teamwork", "Focus fire, surrounding, helping hurt team-mates, sharing gear"},
+            {"botsBreakBlocks", "Bots break blocks", "Bots may mine through walls to reach someone or somewhere"},
+            {"botsLifeSkills", "Survival skills", "Bots loot, craft, cook and gather between fights"},
+            {"followTeleport", "Followers teleport", "Bots following you catch up when far behind, portals included"},
     };
 
-    private void settings(GuiGraphics g, int cx, int cy, int cw, int ch) {
-        int x = cx + 8, y = cy + 8, colW = (cw - 16) / 2;
-        label(g, "Server settings", x, y, GOLD);
+    private void settings(GuiGraphicsExtractor g, int cx, int cy, int cw, int ch) {
+        int x = cx + 8, y = cy + (ch < 240 ? 5 : 8), colW = (cw - 16) / 2, rowH = ch < 240 ? 13 : 15;
+        section(g, "Server settings", x, y, cw - 16);
         y += 12;
         for (int i = 0; i < CONFIG_LABELS.length; i++) {
             String[] c = CONFIG_LABELS[i];
             boolean on = ClientState.config.getOrDefault(c[0], false);
-            int tx = x + (i % 2) * colW, ty = y + (i / 2) * 15;
+            int tx = x + (i % 2) * colW, ty = y + (i / 2) * rowH;
             toggle(g, tx, ty, colW - 4, c[1], on, () -> cmd("pbx config " + c[0] + " " + !on));
             tip(tx, ty, colW - 4, 12, c[2]);
         }
-        y += ((CONFIG_LABELS.length + 1) / 2) * 15 + 8;
-        label(g, "This client", x, y, GOLD);
+        y += ((CONFIG_LABELS.length + 1) / 2) * rowH + (ch < 240 ? 4 : 8);
+        section(g, "This client", x, y, cw - 16);
         y += 12;
         toggle(g, x, y, colW - 4, "Bot HUD card (H)", PbxClient.hudEnabled, () -> PbxClient.hudEnabled = !PbxClient.hudEnabled);
         y += 20;
@@ -473,7 +445,7 @@ public final class ControlCenterScreen extends PbxScreen {
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
         if (tab == Tab.BOTS) {
-            scroll -= (int) Math.signum(sy);
+            scroll -= (int) Math.signum(sy) * (minecraft.hasShiftDown() ? 8 : 2);
             return true;
         }
         return super.mouseScrolled(mx, my, sx, sy);

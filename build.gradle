@@ -1,18 +1,14 @@
 plugins {
-    id 'fabric-loom' version "${loom_version}"
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
-version = "V${project.mod_version}"
+version = "V${project.mod_version}+mc${project.minecraft_version}"
 group = project.maven_group
 
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    mappings loom.officialMojangMappings()
-    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-    // Required dependencies, supplied by the user (same jars they run).
-    modImplementation files("libs/architectury-19.0.1-fabric.jar")
-    modImplementation files("libs/geckolib-fabric-1.21.11-5.4.5.jar")
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
 processResources {
@@ -24,11 +20,12 @@ processResources {
 
 tasks.withType(JavaCompile).configureEach {
     it.options.encoding = "UTF-8"
-    it.options.release = 21
+    it.options.release = 25
+    it.options.compilerArgs += ['-Xmaxerrs', '1000']
 }
 
 java {
-    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
 }
 
 base {
@@ -37,4 +34,22 @@ base {
 
 loom {
     accessWidenerPath = file("src/main/resources/pbx.accesswidener")
+}
+
+// developer tools stay out of the released jar
+tasks.named('jar') {
+    exclude 'org/altarsmp/pbx/dev/**'
+    from('LICENSE')
+}
+
+// gradlew runClient -Psmoke : scripted in-game check, results in run/smoke.txt and run/screenshots
+if (project.hasProperty('smoke')) {
+    def dir = file('run')
+    dir.mkdirs()
+    new File(dir, 'options.txt').text = ['pauseOnLostFocus:false', 'onboardAccessibility:false', 'tutorialStep:none', 'guiScale:3', 'renderDistance:6', 'inactivityFpsLimit:"minimized"', 'enableVsync:false',
+            'soundCategory_master:0.0', 'narrator:0', 'maxFps:120', 'skipMultiplayerWarning:true', 'joinedFirstServer:true'].join('\n')
+    loom.runs.client {
+        vmArgs '-Dpbx.smoke=true', '-Xmx3G'
+        programArgs '--width', '1440', '--height', '810'
+    }
 }

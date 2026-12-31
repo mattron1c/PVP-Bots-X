@@ -1,16 +1,17 @@
 package org.altarsmp.pbx;
 
-import dev.architectury.event.EventResult;
-import dev.architectury.event.events.common.CommandRegistrationEvent;
-import dev.architectury.event.events.common.EntityEvent;
-import dev.architectury.event.events.common.InteractionEvent;
-import dev.architectury.event.events.common.LifecycleEvent;
-import dev.architectury.event.events.common.PlayerEvent;
-import dev.architectury.event.events.common.TickEvent;
-import dev.architectury.platform.Platform;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import org.altarsmp.pbx.bot.Bot;
@@ -60,7 +61,7 @@ public final class PbxMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
-        Path dir = Platform.getConfigFolder().resolve("pbx");
+        Path dir = FabricLoader.getInstance().getConfigDir().resolve("pbx");
         configFile = dir.resolve("config.json");
         config = PbxConfig.load(configFile);
         skins = new SkinService(dir.resolve("skins.json"));
@@ -69,12 +70,12 @@ public final class PbxMod implements ModInitializer {
         PbxItems.init();
         PbxNet.init();
 
-        CommandRegistrationEvent.EVENT.register((dispatcher, registry, selection) -> {
+        CommandRegistrationCallback.EVENT.register((dispatcher, registry, selection) -> {
             PbxCommands.register(dispatcher);
             org.altarsmp.pbx.cmd.EasyCommands.register(dispatcher, registry);
         });
 
-        LifecycleEvent.SERVER_STARTED.register(server -> {
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             BOTS.attach(server);
             TEAMS.attach(server);
             skins.load();
@@ -83,56 +84,58 @@ public final class PbxMod implements ModInitializer {
             BOTS.loadAndSpawn();
             int gone = TEAMS.cleanup(BOTS.names());
             if (gone > 0) LOG.info("PBX: removed {} departed bot(s) from the scoreboard", gone);
-            org.altarsmp.pbx.ai.mission.Missions.load(Platform.getConfigFolder().resolve("pbx"));
-            org.altarsmp.pbx.bot.Relations.load(Platform.getConfigFolder().resolve("pbx"));
+            org.altarsmp.pbx.ai.mission.Missions.load(FabricLoader.getInstance().getConfigDir().resolve("pbx"));
+            org.altarsmp.pbx.bot.Relations.load(FabricLoader.getInstance().getConfigDir().resolve("pbx"));
         });
-        LifecycleEvent.SERVER_STOPPING.register(server -> {
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             BOTS.save();
             org.altarsmp.pbx.ai.mission.Missions.save();
             org.altarsmp.pbx.ai.mission.Missions.clear();
-            BOTS.despawnAll();
+            BOTS.shutdown();
+            HELP_COOLDOWN.clear();
             skins.save();
             skins.shutdown();
         });
-        TickEvent.SERVER_POST.register(server -> {
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
             BOTS.tick();
             org.altarsmp.pbx.menu.KitMenu.flush();
         });
-        dev.architectury.event.events.common.ChatEvent.RECEIVED.register((player, message) ->
-                player != null && org.altarsmp.pbx.menu.KitMenu.onChat(player, message.getString()) ? EventResult.interruptFalse() : EventResult.pass());
+        ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, player, type) ->
+                !org.altarsmp.pbx.menu.KitMenu.onChat(player, message.signedContent()));
 
-        EntityEvent.LIVING_HURT.register((entity, source, amount) -> {
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             // Allied teams have no friendly fire between them, like one vanilla team (sweeps, arrows, explosions).
             if (org.altarsmp.pbx.bot.Relations.any() && entity instanceof net.minecraft.world.entity.player.Player victim
                     && source.getEntity() instanceof net.minecraft.world.entity.player.Player hitter && hitter != victim) {
                 String a = org.altarsmp.pbx.bot.Relations.teamOf(victim), b = org.altarsmp.pbx.bot.Relations.teamOf(hitter);
-                if (!a.isEmpty() && !b.isEmpty() && org.altarsmp.pbx.bot.Relations.allied(a, b)) return EventResult.interruptFalse();
+                if (!a.isEmpty() && !b.isEmpty() && org.altarsmp.pbx.bot.Relations.allied(a, b)) return false;
             }
             onHurt(entity, source.getEntity(), amount);
-            return EventResult.pass();
+            return true;
         });
-        EntityEvent.LIVING_DEATH.register((entity, source) -> {
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             Bot killer = BotManager.of(source.getEntity());
             if (killer != null && !(entity instanceof BotPlayer)) BOTS.onKill(killer, entity);
-            return EventResult.pass();
         });
-        PlayerEvent.PLAYER_JOIN.register(player -> skins.harvest(player));
+        ServerPlayerEvents.JOIN.register(player -> skins.harvest(player));
 
         // Right-click a bot with an empty hand to talk to it.
-        InteractionEvent.INTERACT_ENTITY.register((player, entity, hand) -> {
+        UseEntityCallback.EVENT.register((player, level, hand, entity, hit) -> {
             Bot bot = BotManager.of(entity);
-            if (bot == null || hand != InteractionHand.MAIN_HAND || !player.getMainHandItem().isEmpty()) return EventResult.pass();
-            if (!(player instanceof ServerPlayer sp)) return EventResult.interruptTrue();
-            if (!PbxNet.allowed(sp)) return EventResult.pass();
+            if (bot == null || hand != InteractionHand.MAIN_HAND || !player.getMainHandItem().isEmpty()) return InteractionResult.PASS;
+            if (!(player instanceof ServerPlayer sp)) return InteractionResult.SUCCESS;
+            if (!PbxNet.allowed(sp)) return InteractionResult.PASS;
             if (PbxNet.hasMod(sp)) PbxNet.open(sp, "dialogue", bot.id.toString());
             else Dialogs.botDialogue(sp, bot);
-            return EventResult.interruptTrue();
+            return InteractionResult.SUCCESS;
         });
         LOG.info("PVPBOTSX loaded");
     }
 
     private static void onHurt(LivingEntity victim, Entity attacker, float amount) {
         if (attacker == null || attacker == victim) return;
+        // Still flinching from the last hit: the game ignores most of this one, so don't count it.
+        if (victim.invulnerableTime > 10) return;
         Bot hurtBot = BotManager.of(victim);
         Bot attackerBot = BotManager.of(attacker);
         if (attackerBot != null) attackerBot.stats.damageDealt += amount;

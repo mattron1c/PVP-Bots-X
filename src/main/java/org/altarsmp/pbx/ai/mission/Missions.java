@@ -1314,7 +1314,7 @@ public final class Missions {
             o.addProperty("alive", e.getValue()[1]);
             o.addProperty("leader", teamLeader(t));
             var pt = server.getScoreboard().getPlayerTeam(t);
-            o.addProperty("colour", pt == null ? "white" : pt.getColor().getName());
+            o.addProperty("colour", pt == null ? "white" : pt.getColor().map(net.minecraft.world.scores.TeamColor::getSerializedName).orElse("white"));
             o.addProperty("strategy", org.altarsmp.pbx.ai.team.Squads.forcedFor(t).name());
             String live = "";
             for (var s : org.altarsmp.pbx.ai.team.Squads.all()) if (s.label.equals(t)) live = s.strategy.name();

@@ -44,7 +44,7 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public final class Brain {
 
-    public enum State { IDLE, FIGHT, MOB, FLEE, RETREAT, FOLLOW, RETURN, MARCH, PATROL, WANDER, MISSION, DEAD }
+    public enum State { IDLE, FIGHT, MOB, FLEE, RETREAT, FOLLOW, RETURN, MARCH, PATROL, WANDER, MISSION, SEARCH, DEAD }
 
     private final Bot bot;
     private final Body body = new Body();
@@ -125,9 +125,22 @@ public final class Brain {
             ranged.reset(ctx);
             survival.reset(ctx);
         }
+        build.reset(bound);
         bound = null;
         target = null;
         state = State.IDLE;
+        // Nothing from the last life carries over: timers, half-finished digs, the mood.
+        reaction = jumpReset = retreatTicks = retreatCooldown = celebrate = 0;
+        outnumberedBy = 0;
+        aggression = dealtEma = takenEma = 0;
+        primed = false;
+        lastHurtTick = -1000;
+        digTravel = null;
+        buried = false;
+        ledge = null;
+        wanderGoal = null;
+        wanderPause = 0;
+        searchAt = null;
         mace.reset();
         dive.reset();
         explosives.reset();
@@ -139,7 +152,6 @@ public final class Brain {
         dodge.reset();
         teamwork.reset();
         mission.reset();
-        build.reset(bound);
         nav.reset();
         aim.reset();
         threats.clear();
@@ -285,8 +297,7 @@ public final class Brain {
      */
     private boolean computeDormant(BotPlayer p) {
         double nearest2 = Double.MAX_VALUE;
-        for (ServerPlayer sp : p.level().getServer().getPlayerList().getPlayers()) {
-            if (sp instanceof BotPlayer || sp.isSpectator() || sp.level() != p.level()) continue;
+        for (ServerPlayer sp : Crowd.of((ServerLevel) p.level()).humans()) {
             nearest2 = Math.min(nearest2, sp.distanceToSqr(p));
         }
         double far = PbxMod.config().farThinkDistance;
@@ -392,12 +403,13 @@ public final class Brain {
             return;
         }
         // Buried (gravel or sand fell on us, a block placed in our face): dig out like anyone would.
-        if (p.isInWall() && p.mayBuild()) {
+        if ((tick + thinkOffset) % 4 == 0) buried = p.isInWall();
+        if (buried && p.mayBuild()) {
             BlockPos head = BlockPos.containing(p.getEyePosition());
             if (Dig.breakTicks(ctx, head) > 0) {
                 note("digging out");
                 body.stop();
-                build.mine(body, head);
+                if (build.mine(body, head)) buried = false;
                 body.apply();
                 return;
             }
@@ -415,8 +427,16 @@ public final class Brain {
             case FOLLOW -> follow(p);
             case RETURN, MARCH -> {
                 Vec3 goal = anchor();
-                if (nav.moveTo(body, goal, horizontal(p.position(), goal) > 8, true) < 1.5) {
+                double left = nav.moveTo(body, goal, horizontal(p.position(), goal) > 8, true);
+                // A whole squad sent to one block can't all stand on it: close enough in a crowd is there.
+                boolean crowded = left < 6 && nav.stuck() && Crowd.of((ServerLevel) p.level()).list(p.position(), 2).size() > 1;
+                if (left < 1.5 || crowded) {
                     body.stop();
+                    if (crowded && (bot.order.type == Order.Type.MARCH || bot.order.type == Order.Type.HOLD)) {
+                        bot.order.x = p.getX();
+                        bot.order.y = p.getY();
+                        bot.order.z = p.getZ();
+                    }
                     if (state == State.MARCH) {
                         bot.order.type = Order.Type.HOLD;
                     }
@@ -424,6 +444,7 @@ public final class Brain {
             }
             case PATROL -> patrol(p);
             case WANDER -> wander(p);
+            case SEARCH -> search(p);
             case MISSION -> {
                 if (!mission.tick(ctx, life, dig)) idle(p);
             }
@@ -431,6 +452,9 @@ public final class Brain {
         }
         body.apply();
     }
+
+    /** Our head is inside a block (checked a few times a second). */
+    private boolean buried;
 
     /** Where a travel dig (not a fight dig) is heading, or null. */
     private Vec3 digTravel;
@@ -451,6 +475,15 @@ public final class Brain {
             return false;
         }
         if (digTravel != null) {
+            // Whoever we follow moved on: the old tunnel leads nowhere, walk again.
+            Vec3 now = state == State.FOLLOW ? anchor() : null;
+            if (now != null && now.distanceToSqr(digTravel) > 64) {
+                dig.reset();
+                build.stopMining(p);
+                digTravel = null;
+                nav.clearProgress();
+                return false;
+            }
             if (dig.toward(ctx, BlockPos.containing(digTravel))) return true;
             digTravel = null;
             nav.clearProgress();
@@ -490,12 +523,16 @@ public final class Brain {
         }
         if (chosen == null) {
             if (target != null) dive.abort(ctx);
+            lostSight(p, mode);
             target = null;
             state = idleState(p);
             return;
         }
         if (target == null || !target.getUUID().equals(chosen.getUUID())) {
-            reaction = bot.difficulty.reactionTicks;
+            // Noticing a fight takes a moment; turning to the next enemy in one we're already in, less.
+            reaction = target == null ? bot.difficulty.reactionTicks : bot.difficulty.reactionTicks / 3;
+            ledge = null;
+            ledgeTimer = 0;
             aim.reset();
         }
         target = chosen;
@@ -514,6 +551,36 @@ public final class Brain {
                 strafeDir = -strafeDir;
             }
         }
+    }
+
+    private Vec3 searchAt;
+    private long searchUntil;
+
+    /** They slipped out of sight: remember where they were heading instead of forgetting them on the spot. */
+    private void lostSight(BotPlayer p, Mode mode) {
+        if (!(target instanceof Player t) || t.level() != p.level() || !isEnemy(p, t) || state != State.FIGHT) return;
+        if (mode == Mode.GUARD || mode == Mode.DUELIST || mode == Mode.CIVILIAN || mode == Mode.PEACEFUL || Missions.holdFire(bot)) return;
+        Vec3 at = t.position().add(t.getKnownMovement().multiply(10, 0, 10));
+        Vec3 anchor = anchor();
+        if (anchor != null && anchor.distanceTo(at) > bot.leash) return;
+        searchAt = at;
+        searchUntil = now() + 120;
+        note("looking for " + t.getName().getString());
+    }
+
+    /** Runs to where the enemy was last seen, then looks round for a moment. */
+    private void search(BotPlayer p) {
+        if (searchAt == null) {
+            idle(p);
+            return;
+        }
+        if (horizontal(p.position(), searchAt) > 2 && !nav.stuck()) {
+            nav.moveTo(body, searchAt, true, true);
+            return;
+        }
+        body.stop();
+        body.look(body.yaw() + 11f, body.pitch() * 0.8f);
+        searchUntil -= 2;
     }
 
     private LivingEntity choose(BotPlayer p, Mode mode) {
@@ -537,7 +604,7 @@ public final class Brain {
         UUID focus = Squads.focus(bot), peel = Squads.peelTarget(bot);
         boolean holdFire = Missions.holdFire(bot);
         boolean onMission = Missions.assignment(bot) != null;
-        for (ServerPlayer other : level.players()) {
+        for (ServerPlayer other : Crowd.of(level).list(p.position(), range)) {
             double d2 = p.distanceToSqr(other);
             if (d2 > range2 || !isEnemy(p, other)) continue;
             double d = Math.sqrt(d2);
@@ -599,6 +666,12 @@ public final class Brain {
         // The owner is safe - until they start the fight themselves.
         if (bot.owner != null && bot.owner.equals(other.getUUID()) && !threats.containsKey(other.getUUID())) return false;
         if (self.isAlliedTo(other)) return false;
+        // Bots following the same leader are on the same side, and a follower leaves its leader alone unless attacked.
+        if (bot.order.type == Order.Type.FOLLOW && bot.order.subject != null && bot.duelOpponent == null) {
+            if (bot.order.subject.equals(other.getUUID())) return threats.containsKey(other.getUUID());
+            if (other instanceof BotPlayer ob && ob.bot() != null && ob.bot().duelOpponent == null
+                    && ob.bot().order.type == Order.Type.FOLLOW && bot.order.subject.equals(ob.bot().order.subject)) return false;
+        }
         // Team diplomacy: allied bots never fight; an allied player only if they start it.
         // Hostile teams fight on sight, whatever the bot-vs-bot / bot-vs-player switches say.
         if (!bot.team.isEmpty() && Relations.any()) {
@@ -637,6 +710,10 @@ public final class Brain {
         }
         // A team mission (orders given by hand above still win).
         if (MissionAgent.assigned(bot)) return State.MISSION;
+        if (searchAt != null) {
+            if (now() < searchUntil) return State.SEARCH;
+            searchAt = null;
+        }
         if (bot.mode == Mode.GUARD && bot.guardPost != null) {
             return p.position().distanceTo(Vec3.atBottomCenterOf(bot.guardPost)) > 3 ? State.RETURN : State.IDLE;
         }
@@ -780,7 +857,8 @@ public final class Brain {
             return;
         }
         tactics.webTarget(ctx);
-        melee.knockMode(tactics.wallWebCell() != null);
+        boolean ledgeShot = ledgeReady(p);
+        melee.knockMode(tactics.wallWebCell() != null || ledgeShot);
 
         // Head-webbed target: aim low under the web (Melee crouches and holds sprint).
         if (Melee.headWebbed(ctx) && ctx.boxDistance() < ctx.reach() + 1.5) aim.at(body, Melee.feetPoint(ctx), bot.difficulty);
@@ -887,6 +965,8 @@ public final class Brain {
         // Squad surround: work round to our own angle so they can only face one of us.
         boolean slotting = false;
         double slot = Squads.slot(bot);
+        // They're fighting with their back near a drop: get on the safe side so every hit pushes them at it.
+        if (ledge != null) slot = Math.atan2(-ledge.z, -ledge.x);
         if (!trapped && !flank && !Double.isNaN(slot)) {
             double cur = Math.atan2(p.getZ() - target.getZ(), p.getX() - target.getX());
             double diff = Mth.wrapDegrees(Math.toDegrees(slot - cur));
@@ -922,14 +1002,38 @@ public final class Brain {
         return false;
     }
 
+    private Vec3 ledge;
+    private int ledgeTimer;
+
+    /**
+     * Better players use the map: a target next to a cliff, the void or lava gets knocked into it.
+     * Looks for such an edge now and then, and says when we are lined up to hit them over it.
+     */
+    private boolean ledgeReady(BotPlayer p) {
+        if (bot.difficulty.combo < 0.8f || ctx.dist > 7 || !(target instanceof Player)) {
+            ledge = null;
+            return false;
+        }
+        if (--ledgeTimer <= 0) {
+            ledgeTimer = 10;
+            Vec3 found = target.onGround() ? Nav.ledgeNear((ServerLevel) p.level(), target.position()) : ledge;
+            if (found != null && ledge == null) note("knocking them off the edge");
+            ledge = found;
+        }
+        if (ledge == null) return false;
+        Vec3 to = target.position().subtract(p.position());
+        double len = Math.hypot(to.x, to.z);
+        return len > 0.3 && (to.x * ledge.x + to.z * ledge.z) / len > 0.8;
+    }
+
     private double sepX, sepZ;
 
     /** Squads spread out instead of stacking inside each other. */
     private void separate(BotPlayer p) {
         if ((p.tickCount & 1) == 1) return;      // keep last tick's push
         sepX = sepZ = 0;
-        for (BotPlayer other : p.level().getEntitiesOfClass(BotPlayer.class, p.getBoundingBox().inflate(1.5, 0.5, 1.5))) {
-            if (other == p || !other.isAlive()) continue;
+        for (ServerPlayer other : Crowd.of((ServerLevel) p.level()).list(p.position(), 1.8)) {
+            if (other == p || !(other instanceof BotPlayer)) continue;
             double dx = p.getX() - other.getX(), dz = p.getZ() - other.getZ();
             double d2 = dx * dx + dz * dz;
             if (d2 < 2.25 && d2 > 1.0E-4) {
@@ -966,8 +1070,8 @@ public final class Brain {
     /** Enemies near us minus friends near us (friends count for a bit more when they're healthy). */
     private int countOdds(BotPlayer p) {
         int enemies = 0, friends = 0;
-        for (ServerPlayer o : ((ServerLevel) p.level()).players()) {
-            if (o == p || !o.isAlive() || p.distanceToSqr(o) > 100) continue;
+        for (ServerPlayer o : Crowd.of((ServerLevel) p.level()).list(p.position(), 10)) {
+            if (o == p) continue;
             if (Squads.allied(bot, o)) {
                 if (o.getHealth() + o.getAbsorptionAmount() > 8) friends++;
             } else if (isEnemy(p, o) && (threats.containsKey(o.getUUID()) || o == target)) enemies++;
@@ -1029,12 +1133,22 @@ public final class Brain {
     private void follow(BotPlayer p) {
         Order o = bot.order;
         Player leader = o.subject == null ? null : p.level().getPlayerByUUID(o.subject);
+        // Went through a portal: go after them.
+        if (leader == null && o.subject != null && PbxMod.config().followTeleport && (now() + thinkOffset) % 40 == 0) {
+            ServerPlayer away = p.level().getServer().getPlayerList().getPlayer(o.subject);
+            if (away != null && away.isAlive() && away.onGround() && !away.isSpectator()) {
+                p.teleportTo((ServerLevel) away.level(), away.getX(), away.getY(), away.getZ(), java.util.Set.of(), away.getYRot(), 0f, true);
+                p.hasChangedDimension();       // a real client confirms the new world; we do it for the bot
+                nav.reset();
+                return;
+            }
+        }
         if (leader == null) {
             idle(p);
             return;
         }
         double d = p.distanceTo(leader);
-        if (d > 48 && PbxMod.config().followTeleport) {
+        if (d > 48 && PbxMod.config().followTeleport && leader.onGround()) {
             p.teleportTo((ServerLevel) leader.level(), leader.getX(), leader.getY(), leader.getZ(),
                     java.util.Set.of(), leader.getYRot(), 0f, true);
             nav.reset();

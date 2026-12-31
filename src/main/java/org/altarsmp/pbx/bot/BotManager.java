@@ -204,6 +204,9 @@ public final class BotManager {
 
     /** Puts the bot's body into the world as a fully registered player. */
     private void place(Bot bot, ServerLevel level, Vec3 pos, float yaw, boolean gear) {
+        // A body placed now must not be swept away by the cleanup of the one that just died.
+        pendingRemoval.remove(bot.id);
+        bot.respawnAt = -1;
         GameProfile profile = profile(bot);
         BotPlayer body = new BotPlayer(server, level, profile, PbxMod.config().botViewDistance);
         body.snapTo(pos.x, pos.y, pos.z, yaw, 0f);
@@ -415,6 +418,37 @@ public final class BotManager {
         }
     }
 
+    private static final int SPAWNS_PER_TICK = 5;
+    private final java.util.ArrayDeque<Runnable> spawnQueue = new java.util.ArrayDeque<>();
+
+    public void queueSpawn(Runnable r) {
+        spawnQueue.add(r);
+    }
+
+    public int queued() {
+        return spawnQueue.size();
+    }
+
+    public void cancelSpawns() {
+        spawnQueue.clear();
+    }
+
+    /**
+     * The world is closing. In singleplayer the game keeps running and may open another one, so
+     * every bot, queue and timer of this world has to go - or its bots turn up in (and get saved
+     * into) the next world.
+     */
+    public void shutdown() {
+        clear();
+        pendingRemoval.clear();
+        attackCache.clear();
+        attackCacheTick = -1;
+        aiPaused = false;
+        org.altarsmp.pbx.ai.team.Squads.clear();
+        org.altarsmp.pbx.ai.Crowd.clear();
+        server = null;
+    }
+
     public void tick() {
         if (server == null) return;
         long now = server.getTickCount();
@@ -429,12 +463,23 @@ public final class BotManager {
                 despawn(b, b.respawnAt == -2 && !b.persistent);
             }
         }
+        // Big spawns are spread out, a few bodies per tick, instead of freezing the server.
+        for (int i = 0; i < SPAWNS_PER_TICK && !spawnQueue.isEmpty(); i++) {
+            try {
+                spawnQueue.poll().run();
+            } catch (Exception e) {
+                PbxMod.LOG.warn("PBX: stopped a mass spawn: {}", e.getMessage());
+                spawnQueue.clear();
+            }
+        }
+        int respawned = 0;
         for (Bot b : new ArrayList<>(bots.values())) {
             if (b.despawnAtTick > 0 && now >= b.despawnAtTick && !b.persistent) {
                 despawn(b, true);
                 continue;
             }
-            if (b.respawnAt > 0 && now >= b.respawnAt && !b.isSpawned()) {
+            if (b.respawnAt > 0 && now >= b.respawnAt && !b.isSpawned() && respawned < SPAWNS_PER_TICK) {
+                respawned++;
                 b.respawnAt = -1;
                 respawn(b);
             }
@@ -498,7 +543,10 @@ public final class BotManager {
         }
         try {
             Files.createDirectories(file().getParent());
-            Files.writeString(file(), GSON.toJson(arr));
+            // Write beside it, then swap: a crash half way never leaves a broken bots.json.
+            Path tmp = file().resolveSibling("bots.json.tmp");
+            Files.writeString(tmp, GSON.toJson(arr));
+            Files.move(tmp, file(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (Exception e) {
             PbxMod.LOG.warn("PBX: could not save bots.json", e);
         }
@@ -509,7 +557,7 @@ public final class BotManager {
         if (!Files.exists(f)) return;
         try {
             JsonArray arr = JsonParser.parseString(Files.readString(f)).getAsJsonArray();
-            for (JsonElement el : arr) {
+            for (JsonElement el : arr) try {
                 JsonObject o = el.getAsJsonObject();
                 Bot b = new Bot(UUID.fromString(o.get("id").getAsString()), o.get("name").getAsString());
                 b.persistent = true;
@@ -563,10 +611,16 @@ public final class BotManager {
                 if (level == null) level = server.overworld();
                 bots.put(b.id, b);
                 place(b, level, new Vec3(o.get("x").getAsDouble(), o.get("y").getAsDouble(), o.get("z").getAsDouble()), 0f, true);
+            } catch (Exception one) {
+                PbxMod.LOG.warn("PBX: skipped a saved bot that could not be restored", one);
             }
             PbxMod.LOG.info("PBX: restored {} persistent bot(s)", arr.size());
         } catch (Exception e) {
-            PbxMod.LOG.warn("PBX: could not load bots.json", e);
+            PbxMod.LOG.warn("PBX: could not load bots.json - kept a copy as bots.json.bad", e);
+            try {
+                Files.copy(f, f.resolveSibling("bots.json.bad"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -580,6 +634,7 @@ public final class BotManager {
     }
 
     public void clear() {
+        spawnQueue.clear();
         despawnAll();
         bots.clear();
     }

@@ -11,7 +11,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ChestMenu;
-import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -109,7 +109,7 @@ public final class KitMenu {
     }
 
     private static ItemStack filler() {
-        return button(Items.BLACK_STAINED_GLASS_PANE, " ", ChatFormatting.DARK_GRAY);
+        return button(Items.STAINED_GLASS_PANE.pick(net.minecraft.world.item.DyeColor.BLACK), " ", ChatFormatting.DARK_GRAY);
     }
 
     private static boolean valid(String name) {
@@ -119,7 +119,7 @@ public final class KitMenu {
     // --- base menu -------------------------------------------------------------------
 
     interface Action {
-        void run(int button, ClickType type);
+        void run(int button, ContainerInput type);
     }
 
     /** A locked 6-row chest whose slots are buttons. */
@@ -131,8 +131,8 @@ public final class KitMenu {
         }
 
         @Override
-        public void clicked(int slot, int button, ClickType type, Player player) {
-            if (slot >= 0 && slot < 54 && type != ClickType.QUICK_CRAFT) {
+        public void clicked(int slot, int button, ContainerInput type, Player player) {
+            if (slot >= 0 && slot < 54 && type != ContainerInput.QUICK_CRAFT) {
                 Action a = actions.get(slot);
                 if (a != null) a.run(button, type);
             }
@@ -178,7 +178,7 @@ public final class KitMenu {
                         kit.equals(PbxMod.config().defaultKit) ? "Default kit for new bots" : "",
                         "Left-click: give to yourself", "Right-click: options", "Shift-click: preview"));
                 m.actions.put(i, (b, t) -> {
-                    if (t == ClickType.QUICK_MOVE) later(() -> openPreview(p, kit));
+                    if (t == ContainerInput.QUICK_MOVE) later(() -> openPreview(p, kit));
                     else if (b == 1) later(() -> openOptions(p, kit));
                     else if (!kit.equals("random")) {
                         PbxMod.kits().give(p, kit);
@@ -328,7 +328,7 @@ public final class KitMenu {
                     later(() -> openOptions(p, kit));
                 } else toBots(p, kit, "r." + pr.radius, "within " + pr.radius + " blocks");
             });
-            c.setItem(30, button(Items.WHITE_BANNER, team == null ? "Give to a team (no teams yet)" : "Give to team " + team,
+            c.setItem(30, button(Items.BANNER.white(), team == null ? "Give to a team (no teams yet)" : "Give to team " + team,
                     ChatFormatting.GREEN, "Left-click: give", "Right-click: next team", "Teams: " + (teams.isEmpty() ? "none" : String.join(", ", teams))));
             m.actions.put(30, (b, t) -> {
                 if (team == null) return;
@@ -341,7 +341,7 @@ public final class KitMenu {
                     ChatFormatting.GREEN, "Picks bots at random.", "Left-click: give", "Right-click: +10%   Shift-click: -10%",
                     "Radius is shared with the button on the left."));
             m.actions.put(31, (b, t) -> {
-                if (t == ClickType.QUICK_MOVE) {
+                if (t == ContainerInput.QUICK_MOVE) {
                     pr.percent = Math.max(10, pr.percent - 10);
                     later(() -> openOptions(p, kit));
                 } else if (b == 1) {
@@ -402,7 +402,7 @@ public final class KitMenu {
         }
         if (placeholders) {
             for (int i = 0; i < 5; i++) {
-                if (c.getItem(36 + i).isEmpty()) c.setItem(36 + i, button(Items.LIGHT_GRAY_STAINED_GLASS_PANE, EQUIP_LABELS[i] + " (empty)", ChatFormatting.GRAY));
+                if (c.getItem(36 + i).isEmpty()) c.setItem(36 + i, button(Items.STAINED_GLASS_PANE.pick(net.minecraft.world.item.DyeColor.LIGHT_GRAY), EQUIP_LABELS[i] + " (empty)", ChatFormatting.GRAY));
             }
         }
         for (int i = 41; i < 54; i++) c.setItem(i, filler());
@@ -442,7 +442,7 @@ public final class KitMenu {
         }
 
         @Override
-        public void clicked(int slot, int button, ClickType type, Player player) {
+        public void clicked(int slot, int button, ContainerInput type, Player player) {
             if (slot >= 41 && slot < 54) {
                 if (slot == 45) {
                     cancelled = true;
@@ -454,7 +454,7 @@ public final class KitMenu {
                 sendAllDataToRemote();
                 return;
             }
-            if (slot >= 36 && slot < 41 && box.getItem(slot).is(Items.LIGHT_GRAY_STAINED_GLASS_PANE)
+            if (slot >= 36 && slot < 41 && box.getItem(slot).is(Items.STAINED_GLASS_PANE.pick(net.minecraft.world.item.DyeColor.LIGHT_GRAY))
                     && box.getItem(slot).has(DataComponents.CUSTOM_NAME)) {
                 box.setItem(slot, ItemStack.EMPTY);       // clear the placeholder before the drop lands
             }
@@ -467,7 +467,7 @@ public final class KitMenu {
             Map<String, ItemStack> items = new LinkedHashMap<>();
             for (int i = 0; i < 41; i++) {
                 ItemStack s = box.getItem(i);
-                if (s.isEmpty() || (s.is(Items.LIGHT_GRAY_STAINED_GLASS_PANE) && s.has(DataComponents.CUSTOM_NAME))) continue;
+                if (s.isEmpty() || (s.is(Items.STAINED_GLASS_PANE.pick(net.minecraft.world.item.DyeColor.LIGHT_GRAY)) && s.has(DataComponents.CUSTOM_NAME))) continue;
                 items.put(kitKey(i), s.copy());
             }
             try {
@@ -501,8 +501,8 @@ public final class KitMenu {
         p.openMenu(new SimpleMenuProvider((id, inv, pl) -> {
             SimpleContainer box = new SimpleContainer(54);
             fillLayout(box, items, true);
-            box.setItem(45, button(Items.RED_CONCRETE, "Cancel", ChatFormatting.RED, "Close without saving."));
-            box.setItem(49, button(Items.LIME_CONCRETE, "Save", ChatFormatting.GREEN, "Closing the menu also saves."));
+            box.setItem(45, button(Items.CONCRETE.pick(net.minecraft.world.item.DyeColor.RED), "Cancel", ChatFormatting.RED, "Close without saving."));
+            box.setItem(49, button(Items.CONCRETE.pick(net.minecraft.world.item.DyeColor.LIME), "Save", ChatFormatting.GREEN, "Closing the menu also saves."));
             box.setItem(47, button(Items.PAPER, "Layout", ChatFormatting.GOLD, "Rows 1-3: inventory", "Row 4: hotbar",
                     "Row 5: helmet, chestplate, leggings, boots, off hand"));
             return new EditorMenu(id, inv, box, name, p);

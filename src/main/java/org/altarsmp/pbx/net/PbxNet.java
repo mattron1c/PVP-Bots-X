@@ -2,9 +2,8 @@ package org.altarsmp.pbx.net;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.architectury.networking.NetworkManager;
-import dev.architectury.platform.Platform;
-import dev.architectury.utils.Env;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -32,7 +31,7 @@ public final class PbxNet {
     public record Snapshot(String json) implements CustomPacketPayload {
         public static final Type<Snapshot> TYPE = new Type<>(Identifier.fromNamespaceAndPath(PbxMod.ID, "snapshot"));
         public static final StreamCodec<ByteBuf, Snapshot> CODEC =
-                ByteBufCodecs.stringUtf8(1 << 21).map(Snapshot::new, Snapshot::json);
+                ByteBufCodecs.stringUtf8(1 << 23).map(Snapshot::new, Snapshot::json);
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }
 
@@ -51,14 +50,13 @@ public final class PbxNet {
     }
 
     public static void init() {
-        NetworkManager.registerReceiver(NetworkManager.Side.C2S, Request.TYPE, castCodec(Request.CODEC), (payload, ctx) ->
-                ctx.queue(() -> {
-                    if (ctx.getPlayer() instanceof ServerPlayer sp && allowed(sp)) send(sp);
-                }));
-        if (Platform.getEnvironment() == Env.SERVER) {
-            NetworkManager.registerS2CPayloadType(Snapshot.TYPE, castCodec(Snapshot.CODEC));
-            NetworkManager.registerS2CPayloadType(Open.TYPE, castCodec(Open.CODEC));
-        }
+        PayloadTypeRegistry.serverboundPlay().register(Request.TYPE, castCodec(Request.CODEC));
+        // Snapshots grow with the bot count; the large variant is split into several packets when needed.
+        PayloadTypeRegistry.clientboundPlay().registerLarge(Snapshot.TYPE, castCodec(Snapshot.CODEC), 1 << 23);
+        PayloadTypeRegistry.clientboundPlay().register(Open.TYPE, castCodec(Open.CODEC));
+        ServerPlayNetworking.registerGlobalReceiver(Request.TYPE, (payload, ctx) -> {
+            if (allowed(ctx.player())) send(ctx.player());
+        });
     }
 
     @SuppressWarnings("unchecked")
@@ -72,7 +70,7 @@ public final class PbxNet {
 
     public static boolean hasMod(ServerPlayer sp) {
         try {
-            return NetworkManager.canPlayerReceive(sp, Snapshot.TYPE);
+            return ServerPlayNetworking.canSend(sp, Snapshot.TYPE);
         } catch (Throwable t) {
             return false;
         }
@@ -80,11 +78,16 @@ public final class PbxNet {
 
     public static void open(ServerPlayer sp, String screen, String botId) {
         send(sp);
-        NetworkManager.sendToPlayer(sp, new Open(screen, botId == null ? "" : botId));
+        ServerPlayNetworking.send(sp, new Open(screen, botId == null ? "" : botId));
+    }
+
+    /** One decimal is plenty for a menu, and keeps the packet small with hundreds of bots. */
+    private static double r1(double v) {
+        return Math.round(v * 10) / 10.0;
     }
 
     public static void send(ServerPlayer sp) {
-        NetworkManager.sendToPlayer(sp, new Snapshot(snapshot(sp).toString()));
+        ServerPlayNetworking.send(sp, new Snapshot(snapshot(sp).toString()));
     }
 
     public static JsonObject snapshot(ServerPlayer viewer) {
@@ -122,10 +125,10 @@ public final class PbxNet {
                 o.addProperty("hp", e.getHealth());
                 o.addProperty("absorb", e.getAbsorptionAmount());
                 o.addProperty("max", e.getMaxHealth());
-                o.addProperty("x", e.getX());
-                o.addProperty("y", e.getY());
-                o.addProperty("z", e.getZ());
-                o.addProperty("dist", viewer != null && e.level() == viewer.level() ? e.distanceTo(viewer) : -1);
+                o.addProperty("x", r1(e.getX()));
+                o.addProperty("y", r1(e.getY()));
+                o.addProperty("z", r1(e.getZ()));
+                o.addProperty("dist", viewer != null && e.level() == viewer.level() ? r1(e.distanceTo(viewer)) : -1);
                 o.addProperty("held", e.getMainHandItem().getHoverName().getString());
             }
             JsonArray styles = new JsonArray();
@@ -165,6 +168,11 @@ public final class PbxNet {
         c.addProperty("chatter", cfg.chatter);
         c.addProperty("dropsOnDeath", cfg.dropsOnDeath);
         c.addProperty("ignoreCreative", cfg.ignoreCreative);
+        c.addProperty("botsRoam", cfg.botsRoam);
+        c.addProperty("botsTeamwork", cfg.botsTeamwork);
+        c.addProperty("botsBreakBlocks", cfg.botsBreakBlocks);
+        c.addProperty("botsLifeSkills", cfg.botsLifeSkills);
+        c.addProperty("followTeleport", cfg.followTeleport);
         root.add("config", c);
         if (PbxMod.bots().server() != null) org.altarsmp.pbx.ai.mission.Missions.snapshot(root, viewer, PbxMod.bots().server());
         return root;

@@ -173,8 +173,8 @@ public final class Survival {
      */
     private static int bigHitEta(Ctx c) {
         var self = c.self();
-        for (var e : c.level().getEntitiesOfClass(net.minecraft.world.entity.player.Player.class, self.getBoundingBox().inflate(24),
-                pl -> pl != self && pl.isAlive() && Gear.MACE.test(pl.getMainHandItem()))) {
+        for (var e : org.altarsmp.pbx.ai.Crowd.of(c.level()).divers()) {
+            if (e == self || !e.isAlive() || e.distanceToSqr(self) > 34 * 34) continue;
             if (e instanceof org.altarsmp.pbx.core.BotPlayer bp && bp.bot() != null && !c.brain.isEnemy(self, e)) continue;
             Vec3 v = e.getKnownMovement();
             Vec3 rel = self.position().subtract(e.position());

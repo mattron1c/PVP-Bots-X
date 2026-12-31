@@ -83,15 +83,15 @@ public final class Ctx {
     /** Reach this bot would have with the given item in hand (spears reach further). */
     public double reachWith(net.minecraft.world.item.ItemStack stack) {
         var range = stack.get(net.minecraft.core.component.DataComponents.ATTACK_RANGE);
-        double vanilla = range != null ? range.maxRange() : 3.0;
-        double configured = bot.attackRange + (range != null ? Math.max(0, range.maxRange() - 3.0) : 0);
+        double vanilla = range != null ? range.maxReach() : 3.0;
+        double configured = bot.attackRange + (range != null ? Math.max(0, range.maxReach() - 3.0) : 0);
         return Math.min(vanilla, configured) - 0.05;
     }
 
     /** Closest distance an item still hits at (spear jabs whiff on point-blank targets). */
     public double minReachWith(net.minecraft.world.item.ItemStack stack) {
         var range = stack.get(net.minecraft.core.component.DataComponents.ATTACK_RANGE);
-        return range == null ? 0 : range.minRange() + 0.05;
+        return range == null ? 0 : range.minReach() + 0.05;
     }
 
     public boolean inReach() {

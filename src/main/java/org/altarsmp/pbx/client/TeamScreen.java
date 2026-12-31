@@ -1,7 +1,7 @@
 package org.altarsmp.pbx.client;
 
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 import org.altarsmp.pbx.client.ClientState.AreaView;
@@ -39,7 +39,7 @@ public final class TeamScreen extends PbxScreen {
     // Missions tab: what the next assign will send.
     private String pickTeam, pickType = "SIEGE", pickTravel = "TACTICAL", pickedFor;
 
-    private int x0, y0, w, h, scroll, listScroll;
+    private int scroll, listScroll;
     private EditBox areaBox, teamBox;
     private String confirm = "";
     private long confirmAt;
@@ -50,44 +50,27 @@ public final class TeamScreen extends PbxScreen {
 
     @Override
     protected void init() {
-        w = Math.min(470, width - 12);
-        h = Math.min(280, height - 12);
-        x0 = (width - w) / 2;
-        y0 = (height - h) / 2;
-        String a = areaBox == null ? "" : areaBox.getValue();
-        String t = teamBox == null ? "" : teamBox.getValue();
-        areaBox = addRenderableWidget(new EditBox(font, 0, 0, 110, 16, Component.literal("Area name")));
-        areaBox.setMaxLength(24);
-        areaBox.setHint(Component.literal("area name").withStyle(ChatFormatting.DARK_GRAY));
-        areaBox.setValue(a);
-        teamBox = addRenderableWidget(new EditBox(font, 0, 0, 90, 16, Component.literal("Team")));
-        teamBox.setMaxLength(16);
-        teamBox.setHint(Component.literal("new team").withStyle(ChatFormatting.DARK_GRAY));
-        teamBox.setValue(t);
+        layout();
+        areaBox = box(areaBox, 24, "area name");
+        teamBox = box(teamBox, 16, "new team");
         PbxClient.request();
     }
 
-    private boolean areaShown, teamShown;
-
-    /** Shows a text box this frame. Boxes not placed during a frame are hidden after it. */
-    private void place(EditBox box, boolean visible, int x, int y, int width) {
-        if (!visible) {
-            hide(box);
-            return;
-        }
-        if (box == areaBox) areaShown = true;
-        if (box == teamBox) teamShown = true;
-        box.setVisible(true);
-        box.active = true;
-        box.setPosition(x, y);
-        box.setWidth(width);
+    /** The menu opened on one of this screen's pages. */
+    static TeamScreen at(Page page) {
+        tab = Tab.valueOf(page.name());
+        return new TeamScreen();
     }
 
-    private void hide(EditBox box) {
-        box.setVisible(false);
-        box.active = false;
-        if (box.isFocused()) box.setFocused(false);
-        if (getFocused() == box) setFocused(null);
+    @Override
+    protected void go(Page page) {
+        for (Tab t : Tab.values()) {
+            if (!t.name().equals(page.name())) continue;
+            tab = t;
+            scroll = listScroll = 0;
+            return;
+        }
+        super.go(page);
     }
 
     @Override
@@ -124,53 +107,22 @@ public final class TeamScreen extends PbxScreen {
     }
 
     @Override
-    protected void draw(GuiGraphics g, int mx, int my, float pt) {
-        renderTransparentBackground(g);
-        sprite(g, "panel", x0, y0, w, h);
-        sprite(g, "crest", x0 + 8, y0 + 6, 22, 22);
-        label(g, "PVPBOTSX", x0 + 34, y0 + 8, GOLD);
-        label(g, "Teams & Missions", x0 + 34 + font.width("PVPBOTSX "), y0 + 8, TEXT);
+    protected void draw(GuiGraphicsExtractor g, int mx, int my, float pt) {
         int active = 0;
         for (AreaView a : ClientState.areas) if (a.active) active++;
-        String info = ClientState.received ? ClientState.teams.size() + " teams • " + ClientState.areas.size() + " areas • "
-                + active + " missions running" : "Waiting for server...";
-        label(g, info, x0 + 34, y0 + 18, MUTED);
-        button(g, x0 + w - 22, y0 + 7, 14, 14, "x", false, true, this::onClose);
-        button(g, x0 + w - 92, y0 + 7, 66, 14, "Bots menu", () -> minecraft.setScreen(new ControlCenterScreen(null)));
-
-        int tx = x0 + 8;
-        for (Tab t : Tab.values()) {
-            String name = t == Tab.SUB_TEAMS ? "Sub-teams" : ClientState.pretty(t.name());
-            int tw = font.width(name) + 22;
-            boolean act = t == tab;
-            sprite(g, act ? "tab_active" : "tab", tx, y0 + 32, tw, 18);
-            g.drawString(font, name, tx + 11, y0 + 37, act ? GOLD : hovered(tx, y0 + 32, tw, 18) ? TEXT : MUTED, true);
-            final Tab target = t;
-            region(tx, y0 + 32, tw, 18, () -> {
-                tab = target;
-                scroll = 0;
-                listScroll = 0;
-            });
-            tx += tw + 2;
-        }
-        int cx = x0 + 8, cy = y0 + 52, cw = w - 16, ch = h - 60;
-        sprite(g, "panel_inner", cx, cy, cw, ch);
-        areaShown = false;
-        teamShown = false;
+        frame(g, Page.valueOf(tab.name()), ClientState.teams.size() + " teams  •  " + ClientState.areas.size() + " areas  •  "
+                + active + " missions running");
         switch (tab) {
             case TEAMS -> teams(g, cx, cy, cw, ch);
             case MISSIONS -> missions(g, cx, cy, cw, ch);
             case SUB_TEAMS -> subteams(g, cx, cy, cw, ch);
             case RELATIONS -> relations(g, cx, cy, cw, ch);
         }
-        if (!areaShown) hide(areaBox);
-        if (!teamShown) hide(teamBox);
     }
 
     private static int colourOf(String name) {
-        ChatFormatting f = ChatFormatting.getByName(name);
-        Integer c = f == null ? null : f.getColor();
-        return c == null ? TEXT : 0xFF000000 | c;
+        var f = net.minecraft.world.scores.TeamColor.byName(name);
+        return f == null ? TEXT : 0xFF000000 | f.rgb();
     }
 
     private static TeamView team(String name) {
@@ -184,35 +136,36 @@ public final class TeamScreen extends PbxScreen {
     }
 
     /** A scrolling list down the left side. @return the y below the last row */
-    private <T> void list(GuiGraphics g, int cx, int cy, int lw, int ch, List<T> items, java.util.function.Function<T, String> title,
+    private <T> void list(GuiGraphicsExtractor g, int cx, int cy, int lw, int ch, List<T> items, java.util.function.Function<T, String> title,
                           java.util.function.Function<T, String> sub, java.util.function.Function<T, Integer> dot,
                           java.util.function.Predicate<T> selected, java.util.function.Consumer<T> pick) {
-        int rowH = 22, visible = (ch - 30) / rowH;
+        int rowH = 22, visible = (ch - (tab == Tab.TEAMS ? 50 : 30)) / rowH;
         listScroll = Math.max(0, Math.min(listScroll, Math.max(0, items.size() - visible)));
         for (int i = 0; i < visible && i + listScroll < items.size(); i++) {
             T it = items.get(i + listScroll);
             int ry = cy + 4 + i * rowH;
             boolean sel = selected.test(it);
-            if (sel) sprite(g, "button_active", cx + 4, ry, lw - 6, rowH - 2);
-            else if (hovered(cx + 4, ry, lw - 6, rowH - 2)) sprite(g, "button_hover", cx + 4, ry, lw - 6, rowH - 2);
+            if (sel) sprite(g, "row_active", cx + 4, ry, lw - 10, rowH - 2);
+            else if (hovered(cx + 4, ry, lw - 10, rowH - 2)) sprite(g, "row_hover", cx + 4, ry, lw - 10, rowH - 2);
             g.fill(cx + 8, ry + 5, cx + 14, ry + 11, dot.apply(it));
-            g.drawString(font, fit(title.apply(it), lw - 28), cx + 18, ry + 3, sel ? 0xFFFFFFFF : TEXT, true);
-            g.drawString(font, fit(sub.apply(it), lw - 28), cx + 18, ry + 11, MUTED, false);
-            region(cx + 4, ry, lw - 6, rowH - 2, () -> pick.accept(it));
+            g.text(font, fit(title.apply(it), lw - 28), cx + 18, ry + 3, sel ? 0xFFFFFFFF : TEXT, true);
+            g.text(font, fit(sub.apply(it), lw - 28), cx + 18, ry + 11, MUTED, false);
+            region(cx + 4, ry, lw - 10, rowH - 2, () -> pick.accept(it));
         }
+        scrollbar(g, cx + lw - 4, cy + 4, visible * rowH - 2, items.size(), visible, listScroll);
     }
 
     // ---------------------------------------------------------------- Teams
 
-    private void teams(GuiGraphics g, int cx, int cy, int cw, int ch) {
-        int lw = 130;
+    private void teams(GuiGraphicsExtractor g, int cx, int cy, int cw, int ch) {
+        int lw = cw > 440 ? 130 : 114;
         List<TeamView> ts = ClientState.teams;
         if (selTeam == null && !ts.isEmpty()) selTeam = ts.get(0).name;
         list(g, cx, cy, lw, ch, ts, t -> t.name, t -> t.alive + "/" + t.members + " alive" + (t.missions.isEmpty() ? "" : " • " + t.missions.size() + " missions"),
                 t -> colourOf(t.colour), t -> t.name.equals(selTeam), t -> selTeam = t.name);
         // New team from nearby bots.
         int by = cy + ch - 24;
-        place(teamBox, true, cx + 6, by, lw - 50);
+        place(g, teamBox, cx + 6, by, lw - 50);
         String nt = teamBox.getValue().trim();
         button(g, cx + lw - 42, by, 38, 16, "New", false, !nt.isEmpty(), () -> {
             cmd("pbx team join r.16 " + nt + " " + COLOURS[colour]);
@@ -268,11 +221,12 @@ public final class TeamScreen extends PbxScreen {
         label(g, "Kit", dx, dy + 4, GOLD);
         List<String> kits = ClientState.kits;
         int cols = 6, kw = (dw - 54 - (cols - 1) * 2) / cols;
-        for (int i = 0; i < kits.size() && i < 12; i++) {
+        int shownKits = Math.min(kits.size(), ch >= 250 ? 30 : ch >= 205 ? 18 : 12);
+        for (int i = 0; i < shownKits; i++) {
             String k = kits.get(i);
             button(g, dx + 54 + (i % cols) * (kw + 2), dy + (i / cols) * 18, kw, 16, k, () -> cmd("pbx kit apply " + sel + " " + k));
         }
-        dy += ((Math.min(12, kits.size()) + cols - 1) / cols) * 18 + 2;
+        dy += ((shownKits + cols - 1) / cols) * 18 + 2;
         label(g, "Orders", dx, dy + 4, GOLD);
         String[][] orders = {{"Follow me", "order " + sel + " follow"}, {"Hold here", "order " + sel + " hold"},
                 {"Stand down", "order " + sel + " none"}, {"Bring", "bring " + sel}, {"Recall", "mission recall " + n}};
@@ -283,18 +237,21 @@ public final class TeamScreen extends PbxScreen {
         }
         tip(dx + 54 + 4 * (ow + 2), dy, ow, 16, "Stop every mission this team is on");
         dy += 20;
-        int tw = (dw - 4) / 3;
-        toggle(g, dx, dy + 2, tw, "Roam", true, () -> cmd("pbx roam " + sel + " true"));
-        tip(dx, dy, tw, 12, "Click to switch roaming on for the team (right side to switch off)");
-        button(g, dx + tw, dy, 40, 14, "off", () -> cmd("pbx roam " + sel + " false"));
-        toggle(g, dx + tw + 46, dy + 2, tw, "Teamwork", true, () -> cmd("pbx teamwork " + sel + " true"));
-        button(g, dx + 2 * tw + 46, dy, 40, 14, "off", () -> cmd("pbx teamwork " + sel + " false"));
+        // The menu doesn't know each bot's switch, so these are plain on/off buttons rather than toggles.
+        String[][] sw2 = {{"Roaming", "pbx roam "}, {"Teamwork", "pbx teamwork "}};
+        for (int i = 0; i < 2; i++) {
+            int bx = dx + i * (dw / 2);
+            String c = sw2[i][1] + sel;
+            label(g, sw2[i][0], bx, dy + 3, GOLD);
+            button(g, bx + 54, dy, 30, 14, "On", () -> cmd(c + " true"));
+            button(g, bx + 86, dy, 30, 14, "Off", () -> cmd(c + " false"));
+        }
         dy += 18;
         label(g, "Add bots", dx, dy + 4, GOLD);
         button(g, dx + 54, dy, 86, 16, "Looked-at bot", () -> cmd("pbx team join look " + n));
         button(g, dx + 142, dy, 86, 16, "All within 16", () -> cmd("pbx team join r.16 " + n));
         boolean arm = armed("disband:" + n);
-        button(g, dx + 230, dy, Math.max(60, dw - 230), 16, arm ? "Click again!" : "Disband", arm, true, () -> {
+        danger(g, dx + 230, dy, Math.max(54, dw - 230), 16, arm ? "Sure?" : "Disband", arm, () -> {
             if (arm) {
                 cmd("pbx mission recall " + n);
                 cmd("pbx team leave " + sel);
@@ -305,12 +262,12 @@ public final class TeamScreen extends PbxScreen {
 
     // ---------------------------------------------------------------- Missions
 
-    private void missions(GuiGraphics g, int cx, int cy, int cw, int ch) {
-        int lw = 130;
+    private void missions(GuiGraphicsExtractor g, int cx, int cy, int cw, int ch) {
+        int lw = cw > 440 ? 130 : 114;
         List<AreaView> as = ClientState.areas;
         list(g, cx, cy, lw, ch, as, a -> a.name, a -> a.hasMission ? a.team + " • " + ClientState.pretty(a.type) + (a.active ? " ▶" : "")
                         : a.size + " • unassigned",
-                a -> a.active ? 0xFF7BD86A : a.hasMission ? 0xFFF2D27A : 0xFF8D8A80,
+                a -> a.active ? 0xFF7BD86A : a.hasMission ? GOLD : MUTED,
                 a -> !newArea && a.name.equals(selArea), a -> {
                     selArea = a.name;
                     newArea = false;
@@ -402,7 +359,7 @@ public final class TeamScreen extends PbxScreen {
         int bw = (dw - 8) / 5;
         boolean canGo = pickTeam != null;
         if (a.active) {
-            button(g, dx, dy, bw * 2 + 2, 18, "■ Stop mission", true, true, () -> cmd("pbx mission stop " + n));
+            danger(g, dx, dy, bw * 2 + 2, 18, "■ Stop mission", false, () -> cmd("pbx mission stop " + n));
         } else {
             button(g, dx, dy, bw * 2 + 2, 18, a.hasMission ? "▶ Start mission" : "▶ Assign & start", true, canGo, () -> {
                 assign(n);
@@ -417,7 +374,7 @@ public final class TeamScreen extends PbxScreen {
         button(g, dx + 3 * (bw + 2), dy, bw, 18, "Show", () -> cmd("pbx mission area show " + n));
         tip(dx + 3 * (bw + 2), dy, bw, 18, "Outline the area with particles for 15 seconds");
         boolean arm = armed("area:" + n);
-        button(g, dx + 4 * (bw + 2), dy, bw, 18, arm ? "Sure?" : "Delete", arm, true, () -> {
+        danger(g, dx + 4 * (bw + 2), dy, bw, 18, arm ? "Sure?" : "Delete", arm, () -> {
             if (arm) {
                 cmd("pbx mission area delete " + n);
                 selArea = null;
@@ -433,7 +390,7 @@ public final class TeamScreen extends PbxScreen {
         cmd("pbx mission assign " + area + " " + pickTeam + " " + pickType.toLowerCase(Locale.ROOT) + " " + pickTravel.toLowerCase(Locale.ROOT));
     }
 
-    private void newAreaPanel(GuiGraphics g, int dx, int dy, int dw) {
+    private void newAreaPanel(GuiGraphicsExtractor g, int dx, int dy, int dw) {
         label(g, "New mission area", dx, dy, GOLD);
         dy += 14;
         dy = wrapped(g, "Stand at one corner and set pos 1, walk to the opposite corner and set pos 2 (height counts too), "
@@ -445,7 +402,7 @@ public final class TeamScreen extends PbxScreen {
         button(g, dx + 150, dy, 90, 16, "Set pos 2 here", () -> cmd("pbx mission area pos2"));
         dy += 24;
         label(g, "Name", dx, dy + 4, TEXT);
-        place(areaBox, true, dx + 40, dy, 110);
+        place(g, areaBox, dx + 40, dy, 110);
         String name = areaBox.getValue().trim();
         boolean ready = !name.isEmpty() && !ClientState.pos1.isEmpty() && !ClientState.pos2.isEmpty();
         button(g, dx + 156, dy, 84, 16, "Create", ready, ready, () -> {
@@ -462,7 +419,7 @@ public final class TeamScreen extends PbxScreen {
 
     // ---------------------------------------------------------------- Sub-teams
 
-    private void subteams(GuiGraphics g, int cx, int cy, int cw, int ch) {
+    private void subteams(GuiGraphicsExtractor g, int cx, int cy, int cw, int ch) {
         int x = cx + 8, y = cy + 6;
         List<String> names = new ArrayList<>();
         for (TeamView t : ClientState.teams) names.add(t.name);
@@ -501,7 +458,7 @@ public final class TeamScreen extends PbxScreen {
             int col = colY[0] <= colY[1] ? 0 : 1;
             int bx = x + col * (colW + 4), by = colY[col];
             int cardH = 26 + s.members.size() * 11;
-            sprite(g, "button", bx, by, colW, cardH);
+            sprite(g, "card", bx, by, colW, cardH);
             label(g, s.name, bx + 5, by + 4, GOLD);
             label(g, fit(s.role + (s.mission.isEmpty() ? "" : " @ " + s.mission) + (s.ready ? " ✔" : ""), colW - font.width(s.name) - 14),
                     bx + 10 + font.width(s.name), by + 4, TEXT);
@@ -509,13 +466,13 @@ public final class TeamScreen extends PbxScreen {
             int my = by + 25;
             for (MemberView m : s.members) {
                 boolean hov = hovered(bx + 3, my - 1, colW - 6, 11) && my >= top && my < bottom;
-                if (hov) g.fill(bx + 3, my - 1, bx + colW - 3, my + 10, 0x30F2D27A);
+                if (hov) g.fill(bx + 3, my - 1, bx + colW - 3, my + 10, 0x24FFFFFF);
                 int hpW = 30;
                 g.fill(bx + 6, my + 3, bx + 6 + hpW, my + 6, 0x60000000);
-                if (m.alive) g.fill(bx + 6, my + 3, bx + 6 + (int) (hpW * Math.min(1, m.hp / 20)), my + 6, 0xFFE0434F);
+                if (m.alive) g.fill(bx + 6, my + 3, bx + 6 + (int) (hpW * Math.min(1, m.hp / 20)), my + 6, 0xFFFF5A66);
                 int nameCol = !m.alive ? MUTED : m.name.equals(s.leader) ? 0xFFFFFFFF : TEXT;
-                g.drawString(font, fit(m.name, 70), bx + 40, my, nameCol, false);
-                g.drawString(font, fit(m.busy.isEmpty() ? String.valueOf(m.score) : m.busy, colW - 120), bx + 114, my, MUTED, false);
+                g.text(font, fit(m.name, 70), bx + 40, my, nameCol, false);
+                g.text(font, fit(m.busy.isEmpty() ? String.valueOf(m.score) : m.busy, colW - 120), bx + 114, my, MUTED, false);
                 if (my >= top && my + 10 < bottom) {
                     String name = m.name;
                     region(bx + 3, my - 1, colW - 6, 11, () -> cmd("pbx subteam leader " + name));
@@ -532,7 +489,7 @@ public final class TeamScreen extends PbxScreen {
 
     // ---------------------------------------------------------------- Relations
 
-    private void relations(GuiGraphics g, int cx, int cy, int cw, int ch) {
+    private void relations(GuiGraphicsExtractor g, int cx, int cy, int cw, int ch) {
         int x = cx + 8, y = cy + 6;
         List<String> names = new ArrayList<>();
         for (TeamView t : ClientState.teams) names.add(t.name);
@@ -550,8 +507,7 @@ public final class TeamScreen extends PbxScreen {
         if (me == null) return;
         label(g, fit("Allies: " + me.allies.size() + "  •  at war with: " + me.enemies.size(), cw - 180), x + 162, y + 4, TEXT);
         y += 22;
-        label(g, "Allied teams never target each other and help when one is attacked. Hostile teams attack on sight.", x, y, MUTED);
-        y += 14;
+        y = wrapped(g, "Allied teams never target each other and help when one is attacked. Hostile teams attack on sight.", x, y, cw - 16, MUTED) + 6;
         int rowH = 20, visible = Math.max(1, (cy + ch - 4 - y) / rowH);
         List<String> others = new ArrayList<>(names);
         others.remove(subTeam);

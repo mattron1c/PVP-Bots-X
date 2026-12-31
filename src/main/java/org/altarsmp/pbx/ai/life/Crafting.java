@@ -257,7 +257,7 @@ public final class Crafting {
         var server = c.level().getServer();
         var match = server.getRecipeManager().getRecipeFor(RecipeType.CRAFTING, input, c.level());
         if (match.isEmpty()) return ItemStack.EMPTY;
-        ItemStack out = match.get().value().assemble(input, c.level().registryAccess());
+        ItemStack out = match.get().value().assemble(input);
         if (out.isEmpty()) return ItemStack.EMPTY;
         // Take the ingredients.
         for (ItemStack g : grid) {

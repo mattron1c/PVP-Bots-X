@@ -60,6 +60,12 @@ public final class Nav {
     private Vec3 trackGoal;
     private double bestDist;
     private int noProgress;
+    /** Where the goal was when we last got closer: a goal that walks away is not a wall. */
+    private Vec3 trackFrom;
+    /** Searches in a row that could not reach the goal - each one waits longer before the next. */
+    private int failed;
+    private Vec3 fleeDir;
+    private int fleeFor;
     // doors we opened, to close behind us
     private BlockPos openedDoor;
     private int doorCooldown;
@@ -77,6 +83,10 @@ public final class Nav {
         smoothFor = -1;
         trackGoal = null;
         noProgress = 0;
+        failed = 0;
+        fleeDir = null;
+        openedDoor = null;
+        pillarBase = null;
     }
 
     public boolean hasPath() {
@@ -156,11 +166,15 @@ public final class Nav {
             // Re-plan when the goal jumps, when we're blocked, when the path ran out, or now and then if it drifted.
             boolean want = moved || (--repath <= 0 && (blocked || drift || !hasPath()));
             if (want && Budget.search()) {
-                repath = blocked ? 12 : 40;
+                if (moved) failed = 0;
                 pathGoal = goal;
                 path = find(level, p.blockPosition(), BlockPos.containing(goal), canBuild(body));
                 index = 0;
                 smoothFor = -1;
+                // No way there: searching again every half second finds the same nothing. Back off.
+                boolean arrives = !path.isEmpty() && path.get(path.size() - 1).pos.distanceToSqr(goal) < 16;
+                failed = arrives || dist > 48 ? 0 : Math.min(failed + 1, 5);
+                repath = (blocked ? 12 : 40) + failed * 20;
             }
             while (index < path.size() && reached(pos, path.get(index))) index++;
             if (index < path.size()) {
@@ -176,6 +190,12 @@ public final class Nav {
         if (unstickTimer > 0) {
             unstickTimer--;
             double yaw = Math.toRadians(p.getYRot() + 90 * unstickDir);
+            // Shuffle sideways to get free - but not off a ledge.
+            if (!safeAhead(level, pos, -Math.sin(yaw), Math.cos(yaw), false)) {
+                unstickDir = -unstickDir;
+                body.stop();
+                return dist;
+            }
             body.moveToward(-Math.sin(yaw), Math.cos(yaw), 1f);
             body.jump();
             return dist;
@@ -219,6 +239,7 @@ public final class Nav {
                 }
                 case JUMP -> {
                     // Sprint at the gap and jump off the last block.
+                    body.trustStep();
                     body.moveToward(dx, dz, 1f);
                     body.sprint(true);
                     if (p.onGround() && !floorAhead(level, pos, dx, dz, 0.7)) body.jump();
@@ -234,6 +255,7 @@ public final class Nav {
             body.stop();
             return dist;
         }
+        body.trustStep();
         body.moveToward(dx, dz, 1f);
         body.sprint(sprint && dist > 2.5);
 
@@ -247,14 +269,19 @@ public final class Nav {
 
     private void trackProgress(Vec3 goal, Vec3 pos, double dist) {
         if (trackGoal == null || trackGoal.distanceToSqr(goal) > 16) {
-            trackGoal = goal;
+            trackGoal = trackFrom = goal;
             bestDist = dist + Math.abs(goal.y - pos.y);
             noProgress = 0;
             return;
         }
         trackGoal = goal;
         double d = dist + Math.abs(goal.y - pos.y);
-        if (d < bestDist - 1) {
+        // Keeping pace behind somebody who is walking is progress too.
+        if (trackFrom == null || trackFrom.distanceToSqr(goal) > 9) {
+            trackFrom = goal;
+            bestDist = d;
+            noProgress = 0;
+        } else if (d < bestDist - 1) {
             bestDist = d;
             noProgress = 0;
         } else if (d > 3) {
@@ -265,17 +292,81 @@ public final class Nav {
     }
 
     private static boolean reached(Vec3 pos, Step s) {
-        double tol = s.move == Move.CLIMB || s.move == Move.PILLAR ? 0.45 : 0.65;
+        // A tower step counts once we stand on the new block, not while we are still under it.
+        if (s.move == Move.PILLAR) return horizontal(pos, s.pos) < 0.6 && pos.y >= s.pos.y - 0.1;
+        double tol = s.move == Move.CLIMB ? 0.45 : 0.65;
         return horizontal(pos, s.pos) < tol && Math.abs(s.pos.y - pos.y) < (s.move == Move.CLIMB ? 0.6 : 1.2);
     }
 
-    /** Moves directly away from a point, still edge-safe. */
+    /**
+     * Runs from a point. Straight away from it when that way is open; otherwise the
+     * direction with the longest clear run, so a bot backed against a wall or a cliff
+     * slips out along it instead of pressing into the corner.
+     */
     public void flee(Body body, Vec3 from, boolean sprint) {
         var p = body.p();
         Vec3 pos = p.position();
-        Vec3 away = pos.subtract(from);
-        Vec3 goal = pos.add(away.normalize().scale(8));
-        moveTo(body, goal, sprint, true);
+        fleeFor--;
+        if (fleeDir == null || fleeFor <= 0 || (p.horizontalCollision && fleeFor < 5)) {
+            fleeFor = 8;
+            fleeDir = fleeDirection((ServerLevel) p.level(), pos, from);
+        }
+        moveTo(body, pos.add(fleeDir.scale(8)), sprint, true);
+    }
+
+    private static Vec3 fleeDirection(ServerLevel level, Vec3 pos, Vec3 from) {
+        double ax = pos.x - from.x, az = pos.z - from.z, len = Math.sqrt(ax * ax + az * az);
+        double base = len < 1.0E-3 ? ThreadLocalRandom.current().nextDouble(Math.PI * 2) : Math.atan2(az, ax);
+        Vec3 best = new Vec3(Math.cos(base), 0, Math.sin(base));
+        double bestScore = -1;
+        for (int i = 0; i < 9; i++) {
+            // 0, +25, -25, +50, -50 ... up to 100 degrees off straight away.
+            double off = Math.toRadians(((i + 1) / 2) * 25 * (i % 2 == 0 ? -1 : 1));
+            double x = Math.cos(base + off), z = Math.sin(base + off);
+            double run = clearRun(level, pos, x, z);
+            double score = run * (0.45 + 0.55 * Math.cos(off));
+            if (score > bestScore + 0.01) {
+                bestScore = score;
+                best = new Vec3(x, 0, z);
+            }
+            if (i == 0 && run >= 7) break;     // the obvious way is open
+        }
+        return best;
+    }
+
+    /** Blocks we could run in a direction (stepping up or down) before a wall or a drop. */
+    private static double clearRun(ServerLevel level, Vec3 pos, double dx, double dz) {
+        int y = (int) Math.floor(pos.y + 0.1);
+        for (int i = 1; i <= 7; i++) {
+            BlockPos c = BlockPos.containing(pos.x + dx * i, y, pos.z + dz * i);
+            if (standable(level, c)) continue;
+            if (standable(level, c.above())) y++;
+            else if (standable(level, c.below())) y--;
+            else if (passable(level, c) && standable(level, c.below(2))) y -= 2;
+            else return i - 1;
+        }
+        return 7;
+    }
+
+    /** Is the next step in this direction over a long drop, lava or fire? */
+    public static boolean deadly(ServerLevel level, Vec3 pos, double dx, double dz) {
+        return !safeAhead(level, pos, dx, dz, false);
+    }
+
+    /**
+     * A direction (unit vector) in which being knocked back would carry somebody at {@code pos}
+     * off a ledge, into the void or into lava - or null if they stand on safe ground.
+     */
+    public static Vec3 ledgeNear(ServerLevel level, Vec3 pos) {
+        for (int i = 0; i < 8; i++) {
+            double a = i * Math.PI / 4, x = Math.cos(a), z = Math.sin(a);
+            for (double d = 0.3; d <= 1.9; d += 0.8) {
+                Vec3 at = new Vec3(pos.x + x * d, pos.y + 0.1, pos.z + z * d);
+                if (!passable(level, BlockPos.containing(at))) break;     // a wall stops them
+                if (deadly(level, at, x, z)) return new Vec3(x, 0, z);
+            }
+        }
+        return null;
     }
 
     public boolean onlyDropAhead(ServerLevel level, Vec3 pos, double dx, double dz) {
@@ -337,6 +428,7 @@ public final class Nav {
         if (doorCooldown > 0) return true;
         doorCooldown = 8;
         body.sneak(false);
+        body.p().setShiftKeyDown(false);       // a crouching right-click uses the held item, not the door
         float[] r = body.rotationTo(Vec3.atCenterOf(door));
         body.look(r[0], r[1]);
         Direction face = Direction.getApproximateNearest(body.p().getEyePosition().subtract(Vec3.atCenterOf(door)));
@@ -358,6 +450,7 @@ public final class Nav {
         BlockState s = level.getBlockState(openedDoor);
         if (openable(s) && isOpen(s) && d <= Build.REACH) {
             Direction face = Direction.getApproximateNearest(body.p().getEyePosition().subtract(Vec3.atCenterOf(openedDoor)));
+            body.p().setShiftKeyDown(false);
             body.useOn(openedDoor, face, InteractionHand.MAIN_HAND);
             body.swing();
         }
@@ -459,6 +552,7 @@ public final class Nav {
         }
         Grid grid = new Grid(level);
         start = groundAt(level, start);
+        goal = landing(level, goal);
         PriorityQueue<Node> open = new PriorityQueue<>((a, b) -> Double.compare(a.f, b.f));
         Long2DoubleOpenHashMap best = new Long2DoubleOpenHashMap(1024);
         best.defaultReturnValue(Double.MAX_VALUE);
@@ -513,7 +607,8 @@ public final class Nav {
         long k = target.asLong();
         if (best.get(k) <= g) return;
         best.put(k, g);
-        open.add(new Node(target, from, g, g + h(target, goal), move, aux));
+        // Leaning on the heuristic a little finds near-shortest routes with a fraction of the nodes.
+        open.add(new Node(target, from, g, g + h(target, goal) * 1.25, move, aux));
     }
 
     /** Plain walking: level, a step up, or a drop of up to three. @return true if a move was added */
@@ -639,6 +734,21 @@ public final class Nav {
             if (standable(level, pos.below(i))) return pos.below(i);
         }
         return pos;
+    }
+
+    /**
+     * The floor under a goal in mid-air (someone jumping, flying or knocked up). Without this the
+     * search can never arrive and burns its whole budget on every hop the target makes.
+     */
+    private static BlockPos landing(ServerLevel level, BlockPos goal) {
+        if (standable(level, goal) || !passable(level, goal)) return goal;
+        BlockPos.MutableBlockPos m = goal.mutable();
+        for (int i = 0; i < 24 && m.getY() > level.getMinY(); i++) {
+            m.move(Direction.DOWN);
+            if (!passable(level, m)) return goal;
+            if (standable(level, m)) return m.immutable();
+        }
+        return goal;
     }
 
     private static double h(BlockPos a, BlockPos b) {

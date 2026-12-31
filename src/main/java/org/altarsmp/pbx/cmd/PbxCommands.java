@@ -105,7 +105,7 @@ public final class PbxCommands {
                         .then(argument("kit", StringArgumentType.word()).suggests(KITS)
                                 .executes(c -> spawn(c, str(c, "name"), str(c, "kit"), null, Vec3Argument.getVec3(c, "pos")))))));
         root.then(massSettings());
-        root.then(literal("mass").then(argument("count", IntegerArgumentType.integer(1, 200))
+        root.then(literal("mass").then(argument("count", IntegerArgumentType.integer(1, 1000))
                 .executes(c -> mass(c, null, 8, null))
                 .then(argument("kit", StringArgumentType.word()).suggests(KITS)
                         .executes(c -> mass(c, str(c, "kit"), 8, null))
@@ -373,9 +373,9 @@ public final class PbxCommands {
                 })))
                 .then(literal("join").then(sel().then(argument("team", StringArgumentType.word()).executes(c -> team(c, null))
                         .then(argument("colour", StringArgumentType.word()).suggests((x, b) ->
-                                        SharedSuggestionProvider.suggest(Arrays.stream(ChatFormatting.values()).filter(ChatFormatting::isColor)
-                                                .map(f -> f.getName()), b))
-                                .executes(c -> team(c, ChatFormatting.getByName(str(c, "colour")))))))));
+                                        SharedSuggestionProvider.suggest(Arrays.stream(net.minecraft.world.scores.TeamColor.values())
+                                                .map(net.minecraft.world.scores.TeamColor::getSerializedName), b))
+                                .executes(c -> team(c, net.minecraft.world.scores.TeamColor.byName(str(c, "colour").toLowerCase(java.util.Locale.ROOT)))))))));
 
         // Companions: an owner is never targeted (unless they start the fight) and is defended.
         root.then(literal("owner").then(sel()
@@ -417,7 +417,7 @@ public final class PbxCommands {
         // --- admin ---
         root.then(literal("baton").executes(c -> {
             ServerPlayer p = c.getSource().getPlayerOrException();
-            p.getInventory().add(new ItemStack(PbxItems.BATON.get()));
+            p.getInventory().add(new ItemStack(PbxItems.BATON));
             return ok(c, "Here is a Commander's Baton. Right-click a bot to talk to it, sneak-right-click a block to send selected bots there.");
         }));
         root.then(literal("config")
@@ -674,7 +674,9 @@ public final class PbxCommands {
     }
 
     private static int mass(CommandContext<CommandSourceStack> c, String kit, int radius, String team) {
-        int count = IntegerArgumentType.getInteger(c, "count");
+        int room = PbxMod.config().maxBots - PbxMod.bots().count() - PbxMod.bots().queued();
+        if (room <= 0) return fail(c, "Bot limit reached (" + PbxMod.config().maxBots + "). Raise it with /pbx config maxBots <number>.");
+        int count = Math.min(room, IntegerArgumentType.getInteger(c, "count"));
         CommandSourceStack src = c.getSource();
         Vec3 base = src.getPosition();
         int made = 0;
@@ -696,7 +698,8 @@ public final class PbxCommands {
             r.mode = Mode.parse(cfg.massMode, Mode.NEUTRAL);
             r.team = team == null ? "" : team;
             r.owner = null;
-            try {
+            made++;
+            PbxMod.bots().queueSpawn(() -> {
                 Bot b = PbxMod.bots().spawn(r);
                 b.massSpawned = true;
                 b.persistent = false;
@@ -705,13 +708,10 @@ public final class PbxCommands {
                     b.despawnAtTick = src.getServer().getTickCount() + cfg.massLifetimeMinutes * 1200L
                             + ThreadLocalRandom.current().nextInt(200);
                 }
-                made++;
-            } catch (Exception e) {
-                break;
-            }
+            });
         }
         var cfg = PbxMod.config();
-        return ok(c, "Spawned " + made + " " + Mode.parse(cfg.massMode, Mode.NEUTRAL).label.toLowerCase(Locale.ROOT) + " bot(s)"
+        return ok(c, "Spawning " + made + " " + Mode.parse(cfg.massMode, Mode.NEUTRAL).label.toLowerCase(Locale.ROOT) + " bot(s)"
                 + (team == null || team.isEmpty() ? "" : " on team " + team)
                 + (cfg.massDespawnOnDeath ? ", despawning on death" : "")
                 + (cfg.massLifetimeMinutes > 0 ? ", lifetime " + cfg.massLifetimeMinutes + " min" : "") + ".");
@@ -746,6 +746,7 @@ public final class PbxCommands {
                                 .executes(c -> massSet(c, () -> PbxMod.config().massDifficulty = str(c, "difficulty")))))
                 .then(literal("clear").executes(c -> {
                     int n = 0;
+                    PbxMod.bots().cancelSpawns();
                     for (Bot b : new ArrayList<>(PbxMod.bots().all())) {
                         if (!b.massSpawned) continue;
                         PbxMod.bots().despawn(b, true);
@@ -920,7 +921,7 @@ public final class PbxCommands {
         return ok(c, bots.size() + " bot(s) guarding " + post.toShortString() + " (radius " + radius + ").");
     }
 
-    private static int team(CommandContext<CommandSourceStack> c, ChatFormatting colour) {
+    private static int team(CommandContext<CommandSourceStack> c, net.minecraft.world.scores.TeamColor colour) {
         String t = str(c, "team");
         PbxMod.teams().ensure(t, colour);
         List<Bot> bots = select(c);

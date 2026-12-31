@@ -1,11 +1,11 @@
 package org.altarsmp.pbx.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import dev.architectury.event.events.client.ClientGuiEvent;
-import dev.architectury.event.events.client.ClientTickEvent;
-import dev.architectury.networking.NetworkManager;
-import dev.architectury.registry.client.keymappings.KeyMappingRegistry;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -30,29 +30,43 @@ public final class PbxClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        KeyMappingRegistry.register(MENU);
-        KeyMappingRegistry.register(TALK);
-        KeyMappingRegistry.register(HUD);
+        KeyMappingHelper.registerKeyMapping(MENU);
+        KeyMappingHelper.registerKeyMapping(TALK);
+        KeyMappingHelper.registerKeyMapping(HUD);
 
-        NetworkManager.registerReceiver(NetworkManager.Side.S2C, PbxNet.Snapshot.TYPE, PbxNet.castCodec(PbxNet.Snapshot.CODEC),
-                (payload, ctx) -> ctx.queue(() -> ClientState.accept(payload.json())));
-        NetworkManager.registerReceiver(NetworkManager.Side.S2C, PbxNet.Open.TYPE, PbxNet.castCodec(PbxNet.Open.CODEC),
-                (payload, ctx) -> ctx.queue(() -> open(payload.screen(), payload.botId())));
+        ClientPlayNetworking.registerGlobalReceiver(PbxNet.Snapshot.TYPE, (payload, ctx) -> ClientState.accept(payload.json()));
+        ClientPlayNetworking.registerGlobalReceiver(PbxNet.Open.TYPE, (payload, ctx) -> open(payload.screen(), payload.botId()));
 
-        ClientTickEvent.CLIENT_POST.register(PbxClient::tick);
-        ClientGuiEvent.RENDER_HUD.register(BotHud::render);
+        if (Boolean.getBoolean("pbx.smoke")) {
+            try {
+                Class.forName("org.altarsmp.pbx.dev.Smoke").getMethod("register").invoke(null);
+            } catch (ReflectiveOperationException e) {
+                PbxMod.LOG.warn("PBX: no smoke test in this build");
+            }
+        }
+        ClientTickEvents.END_CLIENT_TICK.register(PbxClient::tick);
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(PbxMod.ID, "bot_card"), BotHud::render);
+    }
+
+    /** Opens the menu on a page by name (BOTS, SPAWN, TEAMS ...). */
+    public static void openPage(String page) {
+        PbxScreen.Page p = PbxScreen.Page.valueOf(page);
+        Minecraft.getInstance().gui.setScreen(switch (p) {
+            case TEAMS, MISSIONS, SUB_TEAMS, RELATIONS -> TeamScreen.at(p);
+            default -> ControlCenterScreen.at(p);
+        });
     }
 
     public static void open(String screen, String botId) {
         Minecraft mc = Minecraft.getInstance();
-        if ("dialogue".equals(screen) && botId != null && !botId.isEmpty()) mc.setScreen(new BotDialogueScreen(botId));
-        else if ("team".equals(screen)) mc.setScreen(new TeamScreen());
-        else mc.setScreen(new ControlCenterScreen(botId));
+        if ("dialogue".equals(screen) && botId != null && !botId.isEmpty()) mc.gui.setScreen(new BotDialogueScreen(botId));
+        else if ("team".equals(screen)) mc.gui.setScreen(new TeamScreen());
+        else mc.gui.setScreen(new ControlCenterScreen(botId));
     }
 
     private static boolean serverHasMod() {
         try {
-            return NetworkManager.canServerReceive(PbxNet.Request.TYPE);
+            return ClientPlayNetworking.canSend(PbxNet.Request.TYPE);
         } catch (Throwable t) {
             return false;
         }
@@ -61,7 +75,7 @@ public final class PbxClient implements ClientModInitializer {
     public static void request() {
         if (Minecraft.getInstance().getConnection() == null || !serverHasMod()) return;
         lastRequest = System.currentTimeMillis();
-        NetworkManager.sendToServer(new PbxNet.Request("snapshot"));
+        ClientPlayNetworking.send(new PbxNet.Request("snapshot"));
     }
 
     /** Sends "/<command>" to the server and refreshes the snapshot shortly after. */
@@ -78,7 +92,7 @@ public final class PbxClient implements ClientModInitializer {
         while (MENU.consumeClick()) {
             if (serverHasMod()) {
                 request();
-                mc.setScreen(new ControlCenterScreen(null));
+                mc.gui.setScreen(new ControlCenterScreen(null));
             } else {
                 // Vanilla-dialog fallback works on servers without the mod's networking (still needs /pbx).
                 mc.getConnection().sendCommand("pbx menu");
@@ -87,16 +101,16 @@ public final class PbxClient implements ClientModInitializer {
         while (TALK.consumeClick()) {
             Player bot = BotHud.focused(mc, 24);
             if (bot != null) command("pbx dialog " + bot.getGameProfile().name());
-            else mc.player.displayClientMessage(Component.literal("Look at a bot to talk to it."), true);
+            else mc.player.sendOverlayMessage(Component.literal("Look at a bot to talk to it."));
         }
         while (HUD.consumeClick()) {
             hudEnabled = !hudEnabled;
-            mc.player.displayClientMessage(Component.literal("Bot HUD card " + (hudEnabled ? "on" : "off")), true);
+            mc.player.sendOverlayMessage(Component.literal("Bot HUD card " + (hudEnabled ? "on" : "off")));
         }
         if (refreshIn > 0 && --refreshIn == 0) request();
         long now = System.currentTimeMillis();
-        if (mc.screen instanceof PbxScreen && now - lastRequest > 1000) request();
-        else if (hudEnabled && mc.screen == null && ticks % 10 == 0 && now - lastRequest > 2000 && BotHud.focused(mc, 32) != null) request();
+        if (mc.gui.screen() instanceof PbxScreen && now - lastRequest > 1000) request();
+        else if (hudEnabled && mc.gui.screen() == null && ticks % 10 == 0 && now - lastRequest > 2000 && BotHud.focused(mc, 32) != null) request();
     }
 
     static Vec3 look(Minecraft mc) {

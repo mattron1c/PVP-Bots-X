@@ -3,7 +3,7 @@ package org.altarsmp.pbx.client;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
@@ -35,38 +35,47 @@ public final class BotHud {
         return best;
     }
 
-    public static void render(GuiGraphics g, DeltaTracker delta) {
+    private static Player looking;
+    private static long lookedAt = -1;
+
+    public static void render(GuiGraphicsExtractor g, DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
-        if (!PbxClient.hudEnabled || mc.options.hideGui || mc.screen != null || mc.player == null) return;
-        Player p = focused(mc, 32);
-        if (p == null) return;
+        if (!PbxClient.hudEnabled || mc.gui.hud.isHidden() || mc.gui.screen() != null || mc.player == null) return;
+        // Who we look at is worked out once a tick, not once a frame.
+        long t = mc.level.getGameTime();
+        if (t != lookedAt) {
+            lookedAt = t;
+            looking = focused(mc, 32);
+        }
+        Player p = looking;
+        if (p == null || p.isRemoved() || p.level() != mc.level) return;
         ClientState.BotView b = ClientState.byUuid(p.getUUID());
         if (b == null) return;
         Font font = mc.font;
         int w = 156, h = 58;
         int x = g.guiWidth() - w - 6, y = 6;
         PbxScreen.sprite(g, "hud_card", x, y, w, h);
-        PbxScreen.sprite(g, p.isAlive() ? (b.target.isEmpty() ? "pip_alive" : "pip_busy") : "pip_dead", x + 6, y + 6, 7, 7);
-        g.drawString(font, b.name, x + 17, y + 5, PbxScreen.GOLD, true);
+        PbxScreen.sprite(g, p.isAlive() ? (b.target.isEmpty() ? "pip_alive" : "pip_busy") : "pip_dead", x + 8, y + 6, 7, 7);
+        g.text(font, b.name, x + 19, y + 5, PbxScreen.GOLD, true);
         String sub = b.kit + " • " + ClientState.pretty(b.difficulty) + " • " + ClientState.pretty(b.mode);
-        g.drawString(font, sub, x + 6, y + 16, PbxScreen.MUTED, true);
+        g.text(font, sub, x + 8, y + 16, PbxScreen.MUTED, true);
         String doing = !b.target.isEmpty() ? "⚔ " + b.target : ClientState.pretty(b.state);
         if (!b.note.isEmpty()) doing += " • " + b.note;
-        if (font.width(doing) > w - 12) {
-            while (font.width(doing + "..") > w - 12 && !doing.isEmpty()) doing = doing.substring(0, doing.length() - 1);
+        if (font.width(doing) > w - 15) {
+            while (font.width(doing + "..") > w - 15 && !doing.isEmpty()) doing = doing.substring(0, doing.length() - 1);
             doing += "..";
         }
-        g.drawString(font, doing, x + 6, y + 27, PbxScreen.TEXT, true);
+        g.text(font, doing, x + 8, y + 27, PbxScreen.TEXT, true);
         float hp = p.getHealth(), max = p.getMaxHealth(), abs = p.getAbsorptionAmount();
-        int bw = w - 12;
-        PbxScreen.sprite(g, "bar_bg", x + 6, y + 39, bw, 6);
+        int bw = w - 15;
+        PbxScreen.sprite(g, "bar_bg", x + 8, y + 39, bw, 6);
         int fw = (int) ((bw - 2) * Math.min(1, hp / Math.max(1, max)));
-        if (fw > 0) PbxScreen.sprite(g, "bar_hp", x + 7, y + 40, fw, 4);
+        if (fw > 0) PbxScreen.sprite(g, "bar_hp", x + 9, y + 40, fw, 4);
         if (abs > 0) {
             int aw = (int) ((bw - 2) * Math.min(1, abs / Math.max(1, max)));
-            PbxScreen.sprite(g, "bar_absorb", x + 7, y + 40, Math.max(1, aw), 2);
+            PbxScreen.sprite(g, "bar_absorb", x + 9, y + 40, Math.max(1, aw), 2);
         }
         String stats = String.format("%.1f❤  K %d  D %d  ⚡%d", hp + abs, b.kills, b.deaths, b.streak);
-        g.drawString(font, stats, x + 6, y + 47, PbxScreen.TEXT, true);
+        g.text(font, stats, x + 8, y + 47, PbxScreen.TEXT, true);
     }
 }

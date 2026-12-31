@@ -1,1 +1,1 @@
-{"model": {"type": "minecraft:special", "base": "pbx:item/bot_summoner", "model": {"type": "geckolib:geckolib"}}}
+{"model": {"type": "minecraft:model", "model": "pbx:item/bot_summoner"}}

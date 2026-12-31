@@ -248,10 +248,19 @@ public final class ClientState {
         return null;
     }
 
+    private static Map<UUID, BotView> index = new java.util.HashMap<>();
+    private static List<BotView> indexed;
+
     public static BotView byUuid(UUID id) {
         if (id == null) return null;
-        for (BotView b : bots) if (id.equals(b.uuid)) return b;
-        return null;
+        // Asked for every nearby player: keep an index, rebuilt when a new snapshot arrives.
+        if (indexed != bots) {
+            Map<UUID, BotView> m = new java.util.HashMap<>();
+            for (BotView b : bots) if (b.uuid != null) m.put(b.uuid, b);
+            index = m;
+            indexed = bots;
+        }
+        return index.get(id);
     }
 
     private static List<String> strings(JsonArray a) {
